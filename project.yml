@@ -1,0 +1,58 @@
+name: NetworkAddressLab
+options:
+  # Reverse-DNS prefix for the bundle identifiers below.
+  bundleIdPrefix: com.symbiantmusic
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+packages:
+  AddressKit:
+    path: Packages/AddressKit
+targets:
+  NetworkAddressLab:
+    type: application
+    platform: macOS
+    sources: [App]
+    dependencies:
+      - package: AddressKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.symbiantmusic.NetworkAddressLab
+        # The module name has no spaces, so `@testable import NetworkAddressLab` works.
+        PRODUCT_NAME: "Network Address Lab"
+        PRODUCT_MODULE_NAME: NetworkAddressLab
+        INFOPLIST_KEY_CFBundleDisplayName: "Network Address Lab"
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        # Shown by macOS when it asks for the local network permission.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Looks for devices on your local network, to show which addresses are in use and which are free."
+        INFOPLIST_KEY_NSHumanReadableCopyright: "© 2026 symb1ant. Licensed under the GNU GPL v3 or later; provided as is with no warranty."
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_IDENTITY: "-"
+        # Not sandboxed, on purpose.
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_PREVIEWS: YES
+  AppTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [AppTests]
+    dependencies:
+      - target: NetworkAddressLab
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.symbiantmusic.NetworkAddressLab.tests
+        GENERATE_INFOPLIST_FILE: YES
+        # The tests run inside the app, whose file name is its product name.
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Network Address Lab.app/Contents/MacOS/Network Address Lab"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  NetworkAddressLab:
+    build:
+      targets:
+        NetworkAddressLab: all
+    test:
+      targets: [AppTests]

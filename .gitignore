@@ -1,0 +1,31 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+*.xcodeproj
+*.xcscmblueprint
+.idea/
+
+# Private material: never part of the tree
+.private
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+PLAN.md
+.env
+*.zip
+*.dmg
+# Signing material
+*.p12
+*.p8
+*.cer
+*.mobileprovision
+# CSV exports may hold real device lists; test fixtures are the exception
+*.csv
+!/Packages/AddressKit/Tests/**/*.csv
+# Real network data: scan results and personal device lists
+results-*.json
+private-data

@@ -1,0 +1,10 @@
+# Made-up or generic values that the commit guard lets through here, one per line: <rule> <value>.
+# Reviewed by the maintainer. The same addresses are in Tools/allowed-addresses.txt.
+private-ip 10.0.0.1
+private-ip 172.16.0.1
+private-ip 192.168.0.1
+private-ip 10.0.0.0
+private-ip 172.16.0.0
+private-ip 172.31.255.255
+private-ip 192.168.0.0
+private-ip 192.168.255.255

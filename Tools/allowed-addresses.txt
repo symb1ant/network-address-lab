@@ -1,0 +1,19 @@
+# Made-up addresses that Tools/check-addresses.sh lets through. Add only made-up ones, never an
+# address from a real network. One per line; a trailing * makes a prefix. MACs are lowercase with
+# colons. Prefer documentation ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24), which are
+# not private and need no entry here.
+
+# MAC documentation block (RFC 7042): 00:00:5e:00:53:00 to 00:00:5e:00:53:ff
+00:00:5e:00:53:*
+
+# Generic private addresses for tests
+10.0.0.1
+172.16.0.1
+192.168.0.1
+
+# Private range boundaries
+10.0.0.0
+172.16.0.0
+172.31.255.255
+192.168.0.0
+192.168.255.255
