@@ -103,6 +103,28 @@ struct AddressGridView: View {
 
     private let columns = Array(repeating: GridItem(.flexible(minimum: 27), spacing: 4), count: 16)
 
+    /// The host whose detail card is showing.
+    @State private var shown: IPv4Address?
+    @State private var hoverTask: Task<Void, Never>?
+
+    /// Shows a host's card after the pointer rests on it, as a tooltip would. Once one card is open,
+    /// moving to the next host shows its card straight away.
+    private func hover(_ address: IPv4Address, _ inside: Bool) {
+        hoverTask?.cancel()
+        if inside {
+            let delay: Duration = shown == nil ? .milliseconds(400) : .milliseconds(60)
+            hoverTask = Task {
+                try? await Task.sleep(for: delay)
+                if !Task.isCancelled { shown = address }
+            }
+        } else {
+            hoverTask = Task {
+                try? await Task.sleep(for: .milliseconds(150))
+                if !Task.isCancelled, shown == address { shown = nil }
+            }
+        }
+    }
+
     var body: some View {
         let nextFree = map.nextFree
         let scanned = map.scan != nil
@@ -115,6 +137,7 @@ struct AddressGridView: View {
                     case .listed(let device, _), .seen(let device): device
                     default: nil
                     }
+                    let isNextFree = address == nextFree
                     HostCell(
                         number: map.plan.subnet.hostNumber(of: address) ?? 0,
                         address: address,
@@ -124,8 +147,19 @@ struct AddressGridView: View {
                         isNextFree: address == nextFree,
                         warnings: warnings[address] ?? [],
                         hint: device != nil ? "Selects the device"
-                            : map.answering(address) != nil ? "Adds or links this device" : "Adds a device at this address"
+                            : map.answering(address) != nil ? "Adds or links this device" : "Adds a device at this address",
+                        showsDetail: Binding(get: { shown == address }, set: { if !$0, shown == address { shown = nil } }),
+                        onHover: { hover(address, $0) },
+                        detail: {
+                            HostDetailView(
+                                map: map, address: address, isNextFree: isNextFree, warnings: warnings[address] ?? [],
+                                hint: device != nil ? "Click to select this device."
+                                    : map.answering(address) != nil ? "Click to add this device to your list, or link it to one."
+                                    : "Click to add a device at this address.")
+                        }
                     ) {
+                        hoverTask?.cancel()
+                        shown = nil
                         if let device {
                             selection = device.id
                         } else if let mac = map.answering(address) {
@@ -141,7 +175,7 @@ struct AddressGridView: View {
     }
 }
 
-private struct HostCell: View {
+private struct HostCell<Detail: View>: View {
     let number: Int
     let address: IPv4Address
     let cell: Cell
@@ -149,6 +183,9 @@ private struct HostCell: View {
     let isNextFree: Bool
     let warnings: [AddressWarning]
     let hint: String
+    @Binding var showsDetail: Bool
+    let onHover: (Bool) -> Void
+    @ViewBuilder let detail: () -> Detail
     let action: () -> Void
 
     private var description: String {
@@ -188,7 +225,8 @@ private struct HostCell: View {
             .contentShape(RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
-        .help("\(address.description): \(description)")
+        .onHover(perform: onHover)
+        .popover(isPresented: $showsDetail, arrowEdge: .bottom, content: detail)
         .accessibilityLabel("\(address.description), \(description)")
         .accessibilityHint(hint)
         .accessibilityAddTraits(isSelected ? .isSelected : [])

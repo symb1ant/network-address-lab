@@ -246,6 +246,16 @@ struct ViewSmokeTests {
         #expect(host.fittingSize.width > 0)
     }
 
+    @Test func hostDetailRendersForEveryKindOfHost() throws {
+        let model = try modelWithRouter(at: try temporaryFileURL(), scan: fakeScan())
+        let map = AddressMap(plan: model.plan!, scan: nil)
+        for number in [1, 2, 120] {
+            let address = documentationSubnet.host(number)
+            render(HostDetailView(map: map, address: address, isNextFree: map.nextFree == address,
+                                  warnings: [], hint: "Click to add a device at this address."))
+        }
+    }
+
     @Test func importPreviewRenders() throws {
         let model = try modelWithRouter(at: try temporaryFileURL(), scan: fakeScan())
         let csv = "name,address,mac,room\nMain router,1,00:00:5e:00:53:01,Hall\nTablet,20,,\n"
