@@ -101,6 +101,7 @@ struct AddressGridView: View {
     var body: some View {
         let nextFree = map.nextFree
         let scanned = map.scan != nil
+        let warnings = Dictionary(grouping: map.warnings, by: \.address)
         ScrollView {
             LazyVGrid(columns: columns, spacing: 4) {
                 ForEach(map.plan.subnet.hosts, id: \.self) { address in
@@ -115,6 +116,7 @@ struct AddressGridView: View {
                         cell: Cell(status, isNextFree: address == nextFree, scanned: scanned),
                         isSelected: device != nil && device?.id == selection,
                         isNextFree: address == nextFree,
+                        warnings: warnings[address] ?? [],
                         hint: device != nil ? "Selects the device"
                             : map.answering(address) != nil ? "Adds or links this device" : "Adds a device at this address"
                     ) {
@@ -139,8 +141,13 @@ private struct HostCell: View {
     let cell: Cell
     let isSelected: Bool
     let isNextFree: Bool
+    let warnings: [AddressWarning]
     let hint: String
     let action: () -> Void
+
+    private var description: String {
+        ([cell.detail] + warnings.map(\.title)).joined(separator: ". ")
+    }
 
     var body: some View {
         Button(action: action) {
@@ -164,18 +171,35 @@ private struct HostCell: View {
                 RoundedRectangle(cornerRadius: 5)
                     .strokeBorder(isSelected ? Color.primary : isNextFree ? Color.green : .clear, lineWidth: 2)
             }
+            .overlay(alignment: .topTrailing) {
+                if !warnings.isEmpty {
+                    WarningBadge().offset(x: 3, y: -3)
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
-        .help("\(address.description): \(cell.detail)")
-        .accessibilityLabel("\(address.description), \(cell.detail)")
+        .help("\(address.description): \(description)")
+        .accessibilityLabel("\(address.description), \(description)")
         .accessibilityHint(hint)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
+/// Marks a grid cell or list row that has a warning.
+struct WarningBadge: View {
+    var body: some View {
+        Image(systemName: WarningsView.symbol)
+            .font(.system(size: 9, weight: .bold))
+            // Multicolour gives the system's yellow warning triangle, whatever colour the text around it is.
+            .symbolRenderingMode(.multicolor)
+            .accessibilityHidden(true)
+    }
+}
+
 struct LegendView: View {
     let scanned: Bool
+    var hasWarnings = false
 
     var body: some View {
         // Wraps onto a second line in a narrow window rather than truncating.
@@ -214,6 +238,13 @@ struct LegendView: View {
             } icon: {
                 Image(systemName: HostStyle.answeringSymbol).font(.system(size: 10, weight: .semibold))
                     .frame(width: 18, height: 18)
+            }
+        }
+        if hasWarnings {
+            Label {
+                Text("Warning")
+            } icon: {
+                WarningBadge().frame(width: 18, height: 18)
             }
         }
         Label {

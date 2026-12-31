@@ -19,8 +19,8 @@ struct DeviceListView: View {
             ForEach(map.plan.sortedDevices) { device in
                 DeviceRow(
                     device: device,
-                    inDHCPRange: device.address.map(map.plan.dhcpRange.contains) ?? false,
-                    sighting: map.sighting(of: device)
+                    sighting: map.sighting(of: device),
+                    warnings: map.warnings(for: device)
                 )
                 .tag(device.id)
             }
@@ -50,21 +50,16 @@ struct DeviceListView: View {
 
 private struct DeviceRow: View {
     let device: Device
-    let inDHCPRange: Bool
     let sighting: DeviceSighting
+    let warnings: [AddressWarning]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(device.name).fontWeight(.medium)
-            HStack(spacing: 6) {
-                Text(device.address?.description ?? "No address")
-                    .monospacedDigit()
-                if inDHCPRange {
-                    Badge(text: "in DHCP range", color: .orange)
-                }
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
+            Text(device.address?.description ?? "No address")
+                .monospacedDigit()
+                .font(.callout)
+                .foregroundStyle(.secondary)
             if let mac = device.mac {
                 HStack(spacing: 6) {
                     Text(mac.description)
@@ -75,6 +70,15 @@ private struct DeviceRow: View {
                     }
                 }
                 .foregroundStyle(.secondary)
+            }
+            ForEach(warnings) { warning in
+                Label {
+                    Text(warning.title)
+                } icon: {
+                    WarningBadge()
+                }
+                .font(.caption.weight(.medium))
+                .help(warning.message)
             }
             if let text = sightingText {
                 Label(text.words, systemImage: text.symbol)

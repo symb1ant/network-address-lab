@@ -154,6 +154,21 @@ struct ScanningTests {
         #expect(model.notice == nil)
     }
 
+    @Test func correctingAMovedDeviceClearsItsWarning() async throws {
+        let url = try temporaryFileURL()
+        // The router answers at .5, not its listed .1.
+        let model = try modelWithRouter(at: url, scan: fakeScan(sightings: [Sighting(address: documentationSubnet.host(5), mac: mac(1))]))
+        model.startScan()
+        await waitForScan(model)
+        var router = try #require(model.plan?.devices.first)
+        #expect(model.map?.warnings == [.moved(router, from: documentationSubnet.host(1), to: [documentationSubnet.host(5)])])
+
+        router.address = documentationSubnet.host(5)
+        try model.update(router)
+        #expect(model.map?.warnings.isEmpty == true)
+        #expect(AppModel(fileURL: url).map?.warnings.isEmpty == true)
+    }
+
     @Test func linkingReplacesTheMAC() async throws {
         let url = try temporaryFileURL()
         let model = try modelWithRouter(at: url, scan: fakeScan(sightings: [Sighting(address: documentationSubnet.host(2), mac: mac(9))]))
@@ -189,12 +204,15 @@ struct ViewSmokeTests {
 
     @Test func gridRendersAfterAScan() async throws {
         let model = try modelWithRouter(at: try temporaryFileURL(), scan: fakeScan(sightings: [
-            Sighting(address: documentationSubnet.host(1), mac: mac(1)),
+            Sighting(address: documentationSubnet.host(1), mac: mac(2)),
+            Sighting(address: documentationSubnet.host(3), mac: mac(1)),
             Sighting(address: documentationSubnet.host(2), mac: mac(9)),
             Sighting(address: documentationSubnet.host(150), mac: mac(10)),
         ]))
+        try model.add(Device(name: "Camera", address: documentationSubnet.host(150)))
         model.startScan()
         await waitForScan(model)
+        #expect(model.map?.warnings.count == 3)
         render(ContentView(model: model))
     }
 }

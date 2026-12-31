@@ -126,12 +126,25 @@ struct ContentView: View {
         } detail: {
             VStack(alignment: .leading, spacing: 12) {
                 ScanBanner(model: model, map: map)
+                WarningsView(map: map) { device in
+                    selection = device.id
+                } onEdit: { device in
+                    editor = .edit(device)
+                } onFix: { device in
+                    do {
+                        try model.update(device)
+                        selection = device.id
+                        return nil
+                    } catch {
+                        return error.localizedDescription
+                    }
+                }
                 AddressGridView(map: map, selection: $selection) { address in
                     editor = .new(address: address)
                 } onUnknown: { sighting in
                     chosenUnknown = sighting
                 }
-                LegendView(scanned: map.scan != nil)
+                LegendView(scanned: map.scan != nil, hasWarnings: !map.warnings.isEmpty)
             }
             .padding()
             .navigationTitle(plan.subnet.description)
