@@ -8,6 +8,9 @@ you can give a new device a fixed address without clashing with anything.
 
 ## What it does
 
+- **Setup fills itself in**: on first launch the app reads which network your Mac is on, so you
+  don't need to know what a /24 is. The router's DHCP range can be added later; until it is, no
+  address is called free, because the router might give any of them out.
 - **Your own device list**: name, address, MAC address and notes, saved on your Mac.
 - **An address grid** of the whole network, .1 to .254. Each address shows whether it's on your
   list, inside the router's DHCP range, in use by something you haven't listed, or free. Rest
