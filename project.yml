@@ -35,6 +35,8 @@ targets:
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
+        # Drawn by Tools/make-icon.swift.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_IDENTITY: "-"
         # Not sandboxed, on purpose.
         ENABLE_APP_SANDBOX: NO
