@@ -5,7 +5,7 @@ import Foundation
 import Observation
 
 enum FileRequest {
-    case importDevices, exportDevices
+    case importDevices, exportDevices, reset
 }
 
 /// Where a scan is up to.
@@ -103,6 +103,22 @@ final class AppModel {
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try PlanFile.encode(newPlan).write(to: fileURL, options: .atomic)
         plan = newPlan
+    }
+
+    /// Starts again from nothing: the list, the network settings and the last scan go. The files are
+    /// moved to the Trash rather than deleted, so a reset made by mistake can still be undone. (Tests
+    /// delete them instead.)
+    func reset(movingToTrash: Bool = true) throws {
+        scanTask?.cancel()
+        for url in [fileURL, scanFileURL] where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+            if movingToTrash, (try? FileManager.default.trashItem(at: url, resultingItemURL: nil)) != nil { continue }
+            // Not wanted, or the volume has no Trash.
+            try FileManager.default.removeItem(at: url)
+        }
+        plan = nil
+        lastScan = nil
+        scanState = .idle
+        notice = nil
     }
 
     // MARK: Changing the plan

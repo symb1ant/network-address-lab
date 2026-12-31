@@ -19,6 +19,9 @@ struct NetworkAddressLabApp: App {
                 Button("Export Devices…") { model.fileRequest = .exportDevices }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                     .disabled(model.plan == nil)
+                Divider()
+                Button("Reset Everything…") { model.fileRequest = .reset }
+                    .disabled(model.plan == nil)
             }
         }
     }

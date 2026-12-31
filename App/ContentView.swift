@@ -29,6 +29,7 @@ struct ContentView: View {
     @State private var exporting: DeviceCSVDocument?
     @State private var importing = false
     @State private var importPreview: (preview: ImportPreview, fileName: String)?
+    @State private var confirmingReset = false
 
     var body: some View {
         Group {
@@ -47,6 +48,7 @@ struct ContentView: View {
             switch request {
             case .exportDevices: exporting = DeviceCSVDocument(text: DeviceCSV.export(plan))
             case .importDevices: importing = true
+            case .reset: confirmingReset = true
             }
         }
         .fileExporter(
@@ -115,6 +117,20 @@ struct ContentView: View {
             Text("It answered as \(sighting.mac.description)"
                 + (sighting.mac.isLocallyAdministered
                     ? ", a private MAC address that may change. If it’s a device you’ve listed, link it." : "."))
+        }
+        .confirmationDialog("Reset everything?", isPresented: $confirmingReset) {
+            Button("Reset Everything", role: .destructive) {
+                do {
+                    try model.reset()
+                } catch {
+                    errorMessage = "Network Address Lab couldn’t be reset. \(error.localizedDescription)"
+                }
+            }
+            Button("Export Devices First…") { model.fileRequest = .exportDevices }
+        } message: {
+            let count = model.plan?.devices.count ?? 0
+            Text("This removes all \(count == 1 ? "1 device" : "\(count) devices") on your list, the network settings "
+                + "and the last scan, and starts again. The saved files are moved to the Trash.")
         }
         .confirmationDialog(
             "Delete \(pendingDelete?.name ?? "this device")?",

@@ -55,6 +55,13 @@ struct NetworkSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
+                if plan != nil {
+                    Button("Reset Everything…") {
+                        onDone()
+                        model.fileRequest = .reset
+                    }
+                    .help("Delete your list, network settings and last scan, and start again")
+                }
                 Spacer()
                 if plan != nil {
                     Button("Cancel", role: .cancel, action: onDone)

@@ -237,6 +237,29 @@ struct ReservedInRouterAppTests {
 }
 
 @MainActor
+struct ResetTests {
+    @Test func resetStartsAgainAndSurvivesARelaunch() async throws {
+        let url = try temporaryFileURL()
+        let model = try modelWithRouter(at: url, scan: fakeScan(sightings: [Sighting(address: documentationSubnet.host(1), mac: mac(1))]))
+        model.startScan()
+        await waitForScan(model)
+        #expect(model.lastScan != nil)
+        #expect(FileManager.default.fileExists(atPath: model.scanFileURL.path(percentEncoded: false)))
+
+        try model.reset(movingToTrash: false)
+        #expect(model.plan == nil)
+        #expect(model.lastScan == nil)
+        #expect(model.map == nil)
+        #expect(!FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
+        #expect(!FileManager.default.fileExists(atPath: model.scanFileURL.path(percentEncoded: false)))
+
+        let relaunched = AppModel(fileURL: url)
+        #expect(relaunched.plan == nil)
+        #expect(relaunched.lastScan == nil)
+    }
+}
+
+@MainActor
 struct ImportExportTests {
     @Test func exportDeleteImportBringsTheDeviceBack() throws {
         let url = try temporaryFileURL()
