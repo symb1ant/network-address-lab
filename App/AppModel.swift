@@ -36,6 +36,8 @@ final class AppModel {
     var scanFileURL: URL { fileURL.deletingLastPathComponent().appending(path: "last-scan.json") }
 
     private let runScan: ScanFunction
+    /// How long to wait before trying a blocked scan once more.
+    private let blockedRetryDelay: Duration
     private var scanTask: Task<Void, Never>?
 
     /// Application Support, unless the app was launched with `-DataFile <path>` (for testing with
@@ -48,9 +50,11 @@ final class AppModel {
         return URL.applicationSupportDirectory.appending(path: "Network Address Lab/network.json", directoryHint: .notDirectory)
     }
 
-    init(fileURL: URL = AppModel.defaultFileURL, scan: @escaping ScanFunction = { try await Scanner.scan($0, progress: $1) }) {
+    init(fileURL: URL = AppModel.defaultFileURL, scan: @escaping ScanFunction = { try await Scanner.scan($0, progress: $1) },
+         blockedRetryDelay: Duration = .seconds(2)) {
         self.fileURL = fileURL
         self.runScan = scan
+        self.blockedRetryDelay = blockedRetryDelay
         load()
         loadScan()
     }
@@ -158,8 +162,17 @@ final class AppModel {
         scanTask = Task {
             defer { scanTask = nil }
             do {
-                let result = try await runScan(subnet) { fraction in
+                let progress: @Sendable (Double) -> Void = { fraction in
                     Task { @MainActor [weak self] in self?.showProgress(fraction) }
+                }
+                var result = try await runScan(subnet, progress)
+                // While macOS is still checking whether the app may use the local network (on the
+                // first scan, or the first after the app has been updated), sends fail as if blocked.
+                // So a blocked scan is tried once more before the user is told.
+                if result.isBlocked {
+                    scanState = .scanning(progress: 0)
+                    try await Task.sleep(for: blockedRetryDelay)
+                    result = try await runScan(subnet, progress)
                 }
                 try finish(result)
             } catch is CancellationError {

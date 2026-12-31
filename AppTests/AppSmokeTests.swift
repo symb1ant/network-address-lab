@@ -3,6 +3,7 @@ import AddressKit
 import AppKit
 import Foundation
 import SwiftUI
+import os
 import Testing
 @testable import NetworkAddressLab
 
@@ -80,13 +81,20 @@ private func fakeScan(unreachable: Int = 0, sightings: [Sighting] = [], failure:
 /// A model with the example network and a router at .1, scanning with `scan`.
 @MainActor
 private func modelWithRouter(at url: URL, scan: @escaping AppModel.ScanFunction) throws -> AppModel {
-    let model = AppModel(fileURL: url, scan: scan)
+    let model = AppModel(fileURL: url, scan: scan, blockedRetryDelay: .milliseconds(10))
     if model.plan == nil {
         try model.setNetwork(subnet: documentationSubnet,
                              dhcpRange: DHCPRange(first: documentationSubnet.host(100), last: documentationSubnet.host(199)))
         try model.add(Device(name: "Router", address: documentationSubnet.host(1), mac: mac(1)))
     }
     return model
+}
+
+/// Counts calls from a scan closure, which may run off the main actor.
+private final class Counter: Sendable {
+    private let count = OSAllocatedUnfairLock(initialState: 0)
+    func next() -> Int { count.withLock { $0 += 1; return $0 } }
+    var value: Int { count.withLock { $0 } }
 }
 
 @MainActor
@@ -128,6 +136,33 @@ struct ScanningTests {
         // The earlier good scan is kept, so .2 still isn't offered as free.
         #expect(model.map?.nextFree == documentationSubnet.host(3))
         #expect(AppModel(fileURL: url).lastScan == good.lastScan)
+    }
+
+    @Test func aScanBlockedOnceIsTriedAgainBeforeTheUserIsTold() async throws {
+        let calls = Counter()
+        let model = try modelWithRouter(at: try temporaryFileURL()) { subnet, progress in
+            // Blocked the first time, as while macOS is still checking local network access.
+            let first = calls.next() == 1
+            return try await fakeScan(unreachable: first ? 252 : 0,
+                                      sightings: [Sighting(address: documentationSubnet.host(1), mac: mac(1))])(subnet, progress)
+        }
+        model.startScan()
+        await waitForScan(model)
+        #expect(calls.value == 2)
+        #expect(model.scanState == .idle)
+        #expect(model.lastScan?.isBlocked == false)
+    }
+
+    @Test func aScanBlockedTwiceIsReported() async throws {
+        let calls = Counter()
+        let model = try modelWithRouter(at: try temporaryFileURL()) { subnet, progress in
+            _ = calls.next()
+            return try await fakeScan(unreachable: 252)(subnet, progress)
+        }
+        model.startScan()
+        await waitForScan(model)
+        #expect(calls.value == 2)
+        #expect(model.scanState == .blocked(ProbeCounts(attempted: 253, sent: 1, unreachable: 252)))
     }
 
     @Test func aFailedScanSaysWhy() async throws {
