@@ -18,6 +18,9 @@ targets:
     sources: [App]
     dependencies:
       - package: AddressKit
+        product: AddressKit
+      - package: AddressKit
+        product: AddressScan
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.symbiantmusic.NetworkAddressLab

@@ -29,6 +29,20 @@ public struct MACAddress: Hashable, Comparable, Sendable, CustomStringConvertibl
         self.bytes = bytes
     }
 
+    public init?(bytes: [UInt8]) {
+        guard bytes.count == 6 else { return nil }
+        self.bytes = bytes
+    }
+
+    /// Set on private ("random") addresses that phones and computers make up for each network.
+    /// They can change, so a device using one may need linking again.
+    public var isLocallyAdministered: Bool { bytes[0] & 0x02 != 0 }
+
+    /// False for all zeros, broadcast and multicast, which never belong to one device.
+    public var isUnicastDevice: Bool {
+        bytes[0] & 0x01 == 0 && bytes.contains { $0 != 0 }
+    }
+
     private static func pairs(_ text: String) -> [Substring] {
         let text = Substring(text)
         return stride(from: 0, to: text.count, by: 2).map { offset in

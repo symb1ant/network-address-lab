@@ -3,29 +3,28 @@ import AddressKit
 import SwiftUI
 
 /// How each kind of host looks. Every kind has a symbol as well as a colour, so colour is never the
-/// only way to tell them apart.
-enum HostStyle {
-    case listed, dhcpRange, free
+/// only way to tell them apart. Anything that answered the last scan also gets the answering symbol.
+enum HostStyle: CaseIterable {
+    case listed, seen, unknown, dhcpRange, free
 
-    init(_ status: HostStatus) {
-        switch status {
-        case .listed: self = .listed
-        case .dhcpRange: self = .dhcpRange
-        case .free: self = .free
-        }
-    }
+    static let answeringSymbol = "dot.radiowaves.left.and.right"
+    static let nextFreeSymbol = "arrow.right.circle.fill"
 
     var title: String {
         switch self {
         case .listed: "On your list"
+        case .seen: "Your device, not at its listed address"
+        case .unknown: "Unknown device"
         case .dhcpRange: "DHCP range"
-        case .free: "Free (not scanned)"
+        case .free: "Free"
         }
     }
 
     var symbol: String {
         switch self {
         case .listed: "tag.fill"
+        case .seen: "tag"
+        case .unknown: "questionmark"
         case .dhcpRange: "arrow.triangle.2.circlepath"
         case .free: "circle.dashed"
         }
@@ -34,6 +33,8 @@ enum HostStyle {
     var fill: Color {
         switch self {
         case .listed: .blue
+        case .seen: .purple.opacity(0.35)
+        case .unknown: .pink.opacity(0.4)
         case .dhcpRange: .orange.opacity(0.3)
         case .free: .green.opacity(0.18)
         }
@@ -44,30 +45,83 @@ enum HostStyle {
     }
 }
 
-/// The subnet's 254 hosts, .1 to .254. Clicking a listed host selects its device; clicking any
-/// other host starts a new device at that address.
+/// How one host is drawn and what clicking it does.
+private struct Cell {
+    let style: HostStyle
+    let answering: Bool
+    let detail: String
+
+    init(_ status: HostStatus, isNextFree: Bool, scanned: Bool) {
+        switch status {
+        case .listed(let device, let presence):
+            style = .listed
+            switch presence {
+            case .notScanned:
+                answering = false
+                detail = device.name
+            case .silent:
+                answering = false
+                detail = "\(device.name), didn’t answer the last scan"
+            case .answering(let mac):
+                answering = true
+                detail = device.mac == nil || device.mac == mac
+                    ? "\(device.name), answering"
+                    : "\(device.name); answered as \(mac.description), a different MAC address"
+            }
+        case .seen(let device):
+            style = .seen
+            answering = true
+            detail = "\(device.name) answered here, which isn’t its listed address"
+        case .unknown(let mac, let inDHCPRange):
+            style = inDHCPRange ? .dhcpRange : .unknown
+            answering = true
+            detail = "Unknown device \(mac.description)" + (inDHCPRange ? " in the DHCP range" : "")
+        case .dhcpRange:
+            style = .dhcpRange
+            answering = false
+            detail = scanned ? "DHCP range, not answering" : "DHCP range"
+        case .free:
+            style = .free
+            answering = false
+            detail = isNextFree ? "Next free address" : scanned ? "Free" : "Free, not scanned"
+        }
+    }
+}
+
+/// The subnet's 254 hosts, .1 to .254. Clicking a host with a listed device selects it; clicking
+/// an unknown device offers to add or link it; clicking any other host starts a new device there.
 struct AddressGridView: View {
-    let plan: NetworkPlan
+    let map: AddressMap
     @Binding var selection: Device.ID?
     let onAddAt: (IPv4Address) -> Void
+    let onUnknown: (Sighting) -> Void
 
     private let columns = Array(repeating: GridItem(.flexible(minimum: 30), spacing: 4), count: 16)
 
     var body: some View {
-        let nextFree = plan.nextFree
+        let nextFree = map.nextFree
+        let scanned = map.scan != nil
         ScrollView {
             LazyVGrid(columns: columns, spacing: 4) {
-                ForEach(plan.subnet.hosts, id: \.self) { address in
-                    let status = plan.status(of: address)
+                ForEach(map.plan.subnet.hosts, id: \.self) { address in
+                    let status = map.status(of: address)
+                    let device: Device? = switch status {
+                    case .listed(let device, _), .seen(let device): device
+                    default: nil
+                    }
                     HostCell(
-                        number: plan.subnet.hostNumber(of: address) ?? 0,
+                        number: map.plan.subnet.hostNumber(of: address) ?? 0,
                         address: address,
-                        status: status,
-                        isSelected: { if case .listed(let device) = status { device.id == selection } else { false } }(),
-                        isNextFree: address == nextFree
+                        cell: Cell(status, isNextFree: address == nextFree, scanned: scanned),
+                        isSelected: device != nil && device?.id == selection,
+                        isNextFree: address == nextFree,
+                        hint: device != nil ? "Selects the device"
+                            : map.answering(address) != nil ? "Adds or links this device" : "Adds a device at this address"
                     ) {
-                        if case .listed(let device) = status {
+                        if let device {
                             selection = device.id
+                        } else if let mac = map.answering(address) {
+                            onUnknown(Sighting(address: address, mac: mac))
                         } else {
                             onAddAt(address)
                         }
@@ -82,34 +136,30 @@ struct AddressGridView: View {
 private struct HostCell: View {
     let number: Int
     let address: IPv4Address
-    let status: HostStatus
+    let cell: Cell
     let isSelected: Bool
     let isNextFree: Bool
+    let hint: String
     let action: () -> Void
-
-    private var style: HostStyle { HostStyle(status) }
-
-    private var detail: String {
-        switch status {
-        case .listed(let device): device.name
-        case .dhcpRange: "DHCP range"
-        case .free: isNextFree ? "Next free address" : "Free, not scanned"
-        }
-    }
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 1) {
                 Text("\(number)")
-                    .font(.system(.callout, design: .rounded).weight(style == .listed ? .bold : .regular))
+                    .font(.system(.callout, design: .rounded).weight(cell.style == .listed ? .bold : .regular))
                     .monospacedDigit()
-                Image(systemName: isNextFree ? "arrow.right.circle.fill" : style.symbol)
-                    .font(.system(size: 8))
-                    .opacity(style == .free && !isNextFree ? 0.45 : 0.9)
+                HStack(spacing: 2) {
+                    Image(systemName: isNextFree ? HostStyle.nextFreeSymbol : cell.style.symbol)
+                        .opacity(cell.style == .free && !isNextFree ? 0.45 : 0.9)
+                    if cell.answering {
+                        Image(systemName: HostStyle.answeringSymbol)
+                    }
+                }
+                .font(.system(size: 8, weight: .semibold))
             }
-            .foregroundStyle(style.foreground)
+            .foregroundStyle(cell.style.foreground)
             .frame(maxWidth: .infinity, minHeight: 34)
-            .background(style.fill, in: RoundedRectangle(cornerRadius: 5))
+            .background(cell.style.fill, in: RoundedRectangle(cornerRadius: 5))
             .overlay {
                 RoundedRectangle(cornerRadius: 5)
                     .strokeBorder(isSelected ? Color.primary : isNextFree ? Color.green : .clear, lineWidth: 2)
@@ -117,38 +167,68 @@ private struct HostCell: View {
             .contentShape(RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
-        .help("\(address.description): \(detail)")
-        .accessibilityLabel("\(address.description), \(detail)")
-        .accessibilityHint(style == .listed ? "Selects the device" : "Adds a device at this address")
+        .help("\(address.description): \(cell.detail)")
+        .accessibilityLabel("\(address.description), \(cell.detail)")
+        .accessibilityHint(hint)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
 struct LegendView: View {
+    let scanned: Bool
+
     var body: some View {
-        HStack(spacing: 16) {
-            ForEach([HostStyle.listed, .dhcpRange, .free], id: \.self) { style in
-                Label {
-                    Text(style.title)
-                } icon: {
-                    Image(systemName: style.symbol)
-                        .font(.system(size: 9))
-                        .foregroundStyle(style.foreground)
-                        .frame(width: 18, height: 18)
-                        .background(style.fill, in: RoundedRectangle(cornerRadius: 4))
-                }
-            }
-            Label {
-                Text("Next free")
-            } icon: {
-                Image(systemName: "arrow.right.circle.fill")
-                    .font(.system(size: 9))
-                    .frame(width: 18, height: 18)
-                    .background(HostStyle.free.fill, in: RoundedRectangle(cornerRadius: 4))
-                    .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(.green, lineWidth: 2) }
+        // Wraps onto a second line in a narrow window rather than truncating.
+        ViewThatFits {
+            HStack(spacing: 14) { items }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 14) { styleItems }
+                HStack(spacing: 14) { extraItems }
             }
         }
         .font(.callout)
         .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var items: some View {
+        styleItems
+        extraItems
+    }
+
+    @ViewBuilder private var styleItems: some View {
+        ForEach(HostStyle.allCases, id: \.self) { style in
+            if scanned || (style != .seen && style != .unknown) {
+                Label {
+                    Text(style == .free && !scanned ? "Free (not scanned)" : style.title)
+                } icon: {
+                    swatch(style.symbol, style: style)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var extraItems: some View {
+        if scanned {
+            Label {
+                Text("Answering")
+            } icon: {
+                Image(systemName: HostStyle.answeringSymbol).font(.system(size: 10, weight: .semibold))
+                    .frame(width: 18, height: 18)
+            }
+        }
+        Label {
+            Text("Next free")
+        } icon: {
+            swatch(HostStyle.nextFreeSymbol, style: .free)
+                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(.green, lineWidth: 2) }
+        }
+    }
+
+    private func swatch(_ symbol: String, style: HostStyle) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(style.foreground)
+            .frame(width: 18, height: 18)
+            .background(style.fill, in: RoundedRectangle(cornerRadius: 4))
     }
 }

@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 /// Made-up devices on 192.0.2.0/24 with a DHCP range of .100 to .199: the milestone 1 check.
-private func examplePlan() throws -> NetworkPlan {
+func examplePlan() throws -> NetworkPlan {
     let subnet = try Subnet("192.0.2.0/24")
     return try NetworkPlan(
         subnet: subnet,
@@ -17,40 +17,40 @@ private func examplePlan() throws -> NetworkPlan {
         ])
 }
 
-private func address(_ text: String) -> IPv4Address { IPv4Address(text)! }
+func address(_ text: String) -> IPv4Address { IPv4Address(text)! }
 
 struct NetworkPlanTests {
     @Test func statusOfEachHost() throws {
         let plan = try examplePlan()
-        #expect(plan.status(of: address("192.0.2.1")) == .listed(plan.device(at: address("192.0.2.1"))!))
-        #expect(plan.status(of: address("192.0.2.3")) == .free)
-        #expect(plan.status(of: address("192.0.2.100")) == .dhcpRange)
-        #expect(plan.status(of: address("192.0.2.199")) == .dhcpRange)
-        #expect(plan.status(of: address("192.0.2.200")) == .free)
+        #expect(AddressMap(plan: plan, scan: nil).status(of: address("192.0.2.1")) == .listed(plan.device(at: address("192.0.2.1"))!, .notScanned))
+        #expect(AddressMap(plan: plan, scan: nil).status(of: address("192.0.2.3")) == .free)
+        #expect(AddressMap(plan: plan, scan: nil).status(of: address("192.0.2.100")) == .dhcpRange)
+        #expect(AddressMap(plan: plan, scan: nil).status(of: address("192.0.2.199")) == .dhcpRange)
+        #expect(AddressMap(plan: plan, scan: nil).status(of: address("192.0.2.200")) == .free)
     }
 
     @Test func nextFreeSkipsDevicesAndTheRange() throws {
         var plan = try examplePlan()
-        #expect(plan.nextFree == address("192.0.2.3"))
+        #expect(AddressMap(plan: plan, scan: nil).nextFree == address("192.0.2.3"))
         for number in 3...99 {
             try plan.add(Device(name: "Device \(number)", address: plan.subnet.host(number)))
         }
-        #expect(plan.nextFree == address("192.0.2.200"))
+        #expect(AddressMap(plan: plan, scan: nil).nextFree == address("192.0.2.200"))
     }
 
     @Test func nextFreeIsNilWhenNothingIsLeft() throws {
         let subnet = try Subnet("192.0.2.0/24")
         var plan = try NetworkPlan(subnet: subnet, dhcpRange: DHCPRange(first: subnet.host(1), last: subnet.host(254)))
-        #expect(plan.nextFree == nil)
+        #expect(AddressMap(plan: plan, scan: nil).nextFree == nil)
         try plan.setNetwork(subnet: subnet, dhcpRange: DHCPRange(first: subnet.host(2), last: subnet.host(254)))
-        #expect(plan.nextFree == address("192.0.2.1"))
+        #expect(AddressMap(plan: plan, scan: nil).nextFree == address("192.0.2.1"))
     }
 
     @Test func aListedDeviceInTheRangeShowsAsListed() throws {
         var plan = try examplePlan()
         let device = Device(name: "Old camera", address: address("192.0.2.150"))
         try plan.add(device)
-        #expect(plan.status(of: address("192.0.2.150")) == .listed(device))
+        #expect(AddressMap(plan: plan, scan: nil).status(of: address("192.0.2.150")) == .listed(device, .notScanned))
     }
 
     @Test func refusesASharedAddressOrMAC() throws {
@@ -94,8 +94,8 @@ struct NetworkPlanTests {
         var plan = try examplePlan()
         let router = try #require(plan.device(at: address("192.0.2.1")))
         plan.removeDevice(id: router.id)
-        #expect(plan.status(of: address("192.0.2.1")) == .free)
-        #expect(plan.nextFree == address("192.0.2.1"))
+        #expect(AddressMap(plan: plan, scan: nil).status(of: address("192.0.2.1")) == .free)
+        #expect(AddressMap(plan: plan, scan: nil).nextFree == address("192.0.2.1"))
     }
 
     @Test func checksTheRange() throws {

@@ -35,15 +35,6 @@ public struct DHCPRange: Hashable, Sendable, Codable {
     }
 }
 
-/// What one host address is used for. "In use but unknown" arrives with scanning in milestone 2.
-public enum HostStatus: Hashable, Sendable {
-    /// On the user's list. A listed device inside the DHCP range still shows as listed.
-    case listed(Device)
-    case dhcpRange
-    /// Not on the list and not in the DHCP range. Until a scan has run, it may still be answering.
-    case free
-}
-
 /// The network, its DHCP range and the user's devices. Every change is checked, so a plan is always
 /// valid: the range is inside the network, and no two devices share an address or a MAC.
 public struct NetworkPlan: Hashable, Sendable, Codable {
@@ -121,17 +112,6 @@ public struct NetworkPlan: Hashable, Sendable, Codable {
 
     public func device(at address: IPv4Address) -> Device? {
         devices.first { $0.address == address }
-    }
-
-    public func status(of address: IPv4Address) -> HostStatus {
-        if let device = device(at: address) { return .listed(device) }
-        if dhcpRange.contains(address) { return .dhcpRange }
-        return .free
-    }
-
-    /// The lowest free host address, or nil if none is left.
-    public var nextFree: IPv4Address? {
-        subnet.hosts.first { status(of: $0) == .free }
     }
 
     /// Devices by address, then those without one; each group by name.

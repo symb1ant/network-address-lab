@@ -2,22 +2,27 @@
 import AddressKit
 import SwiftUI
 
-/// The user's devices, by address. Double-click or Return edits; Delete removes, after asking.
+/// The user's devices, by address, with where each was seen in the last scan. Double-click or Return
+/// edits; Delete removes, after asking.
 struct DeviceListView: View {
-    let plan: NetworkPlan
+    let map: AddressMap
     @Binding var selection: Device.ID?
     let onEdit: (Device) -> Void
     let onDelete: (Device) -> Void
 
     private func device(_ id: Device.ID?) -> Device? {
-        plan.devices.first { $0.id == id }
+        map.plan.devices.first { $0.id == id }
     }
 
     var body: some View {
         List(selection: $selection) {
-            ForEach(plan.sortedDevices) { device in
-                DeviceRow(device: device, inDHCPRange: device.address.map(plan.dhcpRange.contains) ?? false)
-                    .tag(device.id)
+            ForEach(map.plan.sortedDevices) { device in
+                DeviceRow(
+                    device: device,
+                    inDHCPRange: device.address.map(map.plan.dhcpRange.contains) ?? false,
+                    sighting: map.sighting(of: device)
+                )
+                .tag(device.id)
             }
         }
         .contextMenu(forSelectionType: Device.ID.self) { ids in
@@ -32,7 +37,7 @@ struct DeviceListView: View {
             if let device = device(selection) { onDelete(device) }
         }
         .overlay {
-            if plan.devices.isEmpty {
+            if map.plan.devices.isEmpty {
                 ContentUnavailableView(
                     "No Devices",
                     systemImage: "tag",
@@ -46,6 +51,7 @@ struct DeviceListView: View {
 private struct DeviceRow: View {
     let device: Device
     let inDHCPRange: Bool
+    let sighting: DeviceSighting
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -54,20 +60,51 @@ private struct DeviceRow: View {
                 Text(device.address?.description ?? "No address")
                     .monospacedDigit()
                 if inDHCPRange {
-                    Text("in DHCP range")
-                        .font(.caption2)
-                        .padding(.horizontal, 4)
-                        .background(.orange.opacity(0.25), in: Capsule())
+                    Badge(text: "in DHCP range", color: .orange)
                 }
             }
             .font(.callout)
             .foregroundStyle(.secondary)
             if let mac = device.mac {
-                Text(mac.description)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text(mac.description)
+                        .font(.caption.monospaced())
+                    if mac.isLocallyAdministered {
+                        Badge(text: "private", color: .gray)
+                            .help("A private MAC address, made up by the device for this network. It may change, and then the device needs linking again.")
+                    }
+                }
+                .foregroundStyle(.secondary)
+            }
+            if let text = sightingText {
+                Label(text.words, systemImage: text.symbol)
+                    .font(.caption)
+                    .foregroundStyle(text.symbol == HostStyle.answeringSymbol ? Color.primary : .secondary)
             }
         }
         .padding(.vertical, 2)
+    }
+
+    private var sightingText: (words: String, symbol: String)? {
+        switch sighting {
+        case .notScanned: nil
+        case .notSeen: ("Not seen in the last scan", "moon.zzz")
+        case .atListedAddress: ("Answering", HostStyle.answeringSymbol)
+        case .elsewhere(let addresses):
+            ("Seen at \(addresses.map(\.description).joined(separator: ", "))", HostStyle.answeringSymbol)
+        case .addressAnswering(let mac): ("Its address answered, as \(mac)", HostStyle.answeringSymbol)
+        }
+    }
+}
+
+private struct Badge: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption2)
+            .padding(.horizontal, 4)
+            .background(color.opacity(0.25), in: Capsule())
     }
 }

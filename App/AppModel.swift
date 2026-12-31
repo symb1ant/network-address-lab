@@ -1,20 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AddressKit
+import AddressScan
 import Foundation
 import Observation
 
-/// Holds the plan and saves it after every change. A change is written to disk before it is shown,
-/// so what is on screen is always what is saved.
+/// Where a scan is up to.
+enum ScanState: Equatable {
+    case idle
+    case scanning(progress: Double)
+    /// macOS refused the probes. The last good scan, if any, is kept and still shown.
+    case blocked(ProbeCounts)
+    case failed(String)
+}
+
+/// Holds the plan and the last scan, and saves each after every change. A change is written to disk
+/// before it is shown, so what is on screen is always what is saved.
 @MainActor @Observable
 final class AppModel {
+    typealias ScanFunction = @Sendable (Subnet, @escaping @Sendable (Double) -> Void) async throws -> ScanResult
+
     /// Nil until the user has entered a network.
     private(set) var plan: NetworkPlan?
+    /// The last scan that wasn't blocked. It may be of another network, if the user changed it since.
+    private(set) var lastScan: ScanResult?
+    private(set) var scanState: ScanState = .idle
     /// Something the user should be told about loading, such as an unreadable file that was set aside.
     var notice: String?
     let fileURL: URL
+    var scanFileURL: URL { fileURL.deletingLastPathComponent().appending(path: "last-scan.json") }
+
+    private let runScan: ScanFunction
+    private var scanTask: Task<Void, Never>?
 
     /// Application Support, unless the app was launched with `-DataFile <path>` (for testing with
     /// made-up data: `open "Network Address Lab.app" --args -DataFile /path/to/network.json`).
+    /// The last scan is saved next to it.
     static var defaultFileURL: URL {
         if let path = UserDefaults.standard.string(forKey: "DataFile"), !path.isEmpty {
             return URL(filePath: path, directoryHint: .notDirectory)
@@ -22,10 +42,19 @@ final class AppModel {
         return URL.applicationSupportDirectory.appending(path: "Network Address Lab/network.json", directoryHint: .notDirectory)
     }
 
-    init(fileURL: URL = AppModel.defaultFileURL) {
+    init(fileURL: URL = AppModel.defaultFileURL, scan: @escaping ScanFunction = { try await Scanner.scan($0, progress: $1) }) {
         self.fileURL = fileURL
+        self.runScan = scan
         load()
+        loadScan()
     }
+
+    /// The plan seen through the last scan. Nil until a network has been entered.
+    var map: AddressMap? {
+        plan.map { AddressMap(plan: $0, scan: lastScan) }
+    }
+
+    // MARK: Loading and saving
 
     private func load() {
         let data: Data
@@ -54,11 +83,19 @@ final class AppModel {
         }
     }
 
+    /// An unreadable last scan is simply ignored: the next scan replaces it.
+    private func loadScan() {
+        guard let data = try? Data(contentsOf: scanFileURL) else { return }
+        lastScan = try? ScanFile.decode(data)
+    }
+
     private func commit(_ newPlan: NetworkPlan) throws {
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try PlanFile.encode(newPlan).write(to: fileURL, options: .atomic)
         plan = newPlan
     }
+
+    // MARK: Changing the plan
 
     func setNetwork(subnet: Subnet, dhcpRange: DHCPRange) throws {
         var newPlan: NetworkPlan
@@ -87,5 +124,54 @@ final class AppModel {
         guard var newPlan = plan else { return }
         newPlan.removeDevice(id: id)
         try commit(newPlan)
+    }
+
+    /// Ties a listed device to a MAC seen in a scan, replacing the MAC it had: private MACs change.
+    func link(_ deviceID: Device.ID, to mac: MACAddress) throws {
+        guard var device = plan?.devices.first(where: { $0.id == deviceID }) else { throw PlanError.unknownDevice }
+        device.mac = mac
+        try update(device)
+    }
+
+    // MARK: Scanning
+
+    var isScanning: Bool { scanTask != nil }
+
+    func startScan() {
+        guard let subnet = plan?.subnet, scanTask == nil else { return }
+        scanState = .scanning(progress: 0)
+        scanTask = Task {
+            defer { scanTask = nil }
+            do {
+                let result = try await runScan(subnet) { fraction in
+                    Task { @MainActor [weak self] in self?.showProgress(fraction) }
+                }
+                try finish(result)
+            } catch is CancellationError {
+                scanState = .idle
+            } catch {
+                scanState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelScan() {
+        scanTask?.cancel()
+    }
+
+    private func showProgress(_ fraction: Double) {
+        if case .scanning = scanState { scanState = .scanning(progress: fraction) }
+    }
+
+    /// A blocked scan is reported, never saved: it would make every address look free.
+    private func finish(_ result: ScanResult) throws {
+        if result.isBlocked {
+            scanState = .blocked(result.probes)
+            return
+        }
+        try FileManager.default.createDirectory(at: scanFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try ScanFile.encode(result).write(to: scanFileURL, options: .atomic)
+        lastScan = result
+        scanState = .idle
     }
 }
