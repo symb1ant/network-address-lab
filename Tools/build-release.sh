@@ -25,8 +25,8 @@
 # (it asks for an app-specific password from appleid.apple.com). Set NOTARY_PROFILE to use another
 # profile name, such as one you already have. No account details or passwords are kept in this repository.
 #
-# Not set up yet: the notary profile above, which --notarise and --publish need. --publish also needs
-# the GitHub repository named in `repo` below, which exists and is the `origin` remote.
+# --notarise and --publish need that notary profile. --publish also needs the GitHub repository named
+# in `repo` below, which is the `origin` remote.
 set -euo pipefail
 cd "${0:A:h}/.."
 
