@@ -5,7 +5,7 @@ import SwiftUI
 /// How each kind of host looks. Every kind has a symbol as well as a colour, so colour is never the
 /// only way to tell them apart. Anything that answered the last scan also gets the answering symbol.
 enum HostStyle: CaseIterable {
-    case listed, seen, unknown, dhcpRange, free
+    case listed, seen, unknown, dhcpRange, free, maybeInDHCPRange
 
     static let answeringSymbol = "dot.radiowaves.left.and.right"
     static let nextFreeSymbol = "arrow.right.circle.fill"
@@ -18,6 +18,7 @@ enum HostStyle: CaseIterable {
         case .unknown: "Unknown device"
         case .dhcpRange: "DHCP range"
         case .free: "Free"
+        case .maybeInDHCPRange: "Nothing seen, may be in DHCP range"
         }
     }
 
@@ -28,6 +29,7 @@ enum HostStyle: CaseIterable {
         case .unknown: "questionmark"
         case .dhcpRange: "arrow.triangle.2.circlepath"
         case .free: "circle.dashed"
+        case .maybeInDHCPRange: "ellipsis"
         }
     }
 
@@ -38,6 +40,7 @@ enum HostStyle: CaseIterable {
         case .unknown: .pink.opacity(0.4)
         case .dhcpRange: .orange.opacity(0.3)
         case .free: .green.opacity(0.18)
+        case .maybeInDHCPRange: .gray.opacity(0.18)
         }
     }
 
@@ -89,6 +92,10 @@ private struct Cell {
             style = .free
             answering = false
             detail = isNextFree ? "Next free address" : scanned ? "Free" : "Free, not scanned"
+        case .maybeInDHCPRange:
+            style = .maybeInDHCPRange
+            answering = false
+            detail = (scanned ? "Nothing seen here" : "Not scanned") + ". It may be in the router’s DHCP range."
         }
     }
 }
@@ -142,7 +149,7 @@ struct AddressGridView: View {
                         number: map.plan.subnet.hostNumber(of: address) ?? 0,
                         address: address,
                         cell: Cell(status, isNextFree: address == nextFree, scanned: scanned,
-                                   inDHCPRange: map.plan.dhcpRange.contains(address)),
+                                   inDHCPRange: map.plan.isInDHCPRange(address)),
                         isSelected: device != nil && device?.id == selection,
                         isNextFree: address == nextFree,
                         warnings: warnings[address] ?? [],
@@ -246,8 +253,20 @@ struct WarningBadge: View {
 
 struct LegendView: View {
     let scanned: Bool
+    /// Without a DHCP range, nothing is free or in the range: those kinds give way to "may be in
+    /// the DHCP range".
+    var hasRange = true
     var hasWarnings = false
     var hasReserved = false
+
+    private func shows(_ style: HostStyle) -> Bool {
+        switch style {
+        case .seen, .unknown: scanned
+        case .dhcpRange, .free: hasRange
+        case .maybeInDHCPRange: !hasRange
+        case .listed: true
+        }
+    }
 
     var body: some View {
         // Wraps onto a second line in a narrow window rather than truncating.
@@ -269,7 +288,7 @@ struct LegendView: View {
 
     @ViewBuilder private var styleItems: some View {
         ForEach(HostStyle.allCases, id: \.self) { style in
-            if scanned || (style != .seen && style != .unknown) {
+            if shows(style) {
                 Label {
                     Text(style == .free && !scanned ? "Free (not scanned)" : style.title)
                 } icon: {
@@ -302,11 +321,13 @@ struct LegendView: View {
                 WarningBadge().frame(width: 18, height: 18)
             }
         }
-        Label {
-            Text("Next free")
-        } icon: {
-            swatch(HostStyle.nextFreeSymbol, style: .free)
-                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(.green, lineWidth: 2) }
+        if hasRange {
+            Label {
+                Text("Next free")
+            } icon: {
+                swatch(HostStyle.nextFreeSymbol, style: .free)
+                    .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(.green, lineWidth: 2) }
+            }
         }
     }
 

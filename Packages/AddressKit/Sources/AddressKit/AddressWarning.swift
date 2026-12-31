@@ -54,12 +54,12 @@ public enum AddressWarning: Hashable, Sendable, Identifiable {
 
 extension AddressMap {
     /// Every warning, by listed address, then in the order the enum lists them. The DHCP warning
-    /// needs no scan; the other two need one.
+    /// needs no scan, but needs the range; the other two need a scan.
     public var warnings: [AddressWarning] {
         var warnings: [AddressWarning] = []
         for device in plan.sortedDevices {
             guard let address = device.address else { continue }
-            if plan.dhcpRange.contains(address), !device.reservedInRouter {
+            if plan.isInDHCPRange(address), !device.reservedInRouter {
                 warnings.append(.inDHCPRange(device, address))
             }
             guard scan != nil, let mac = device.mac else { continue }

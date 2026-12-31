@@ -104,7 +104,7 @@ struct WarningsView: View {
             guard addresses.count == 1, let address = addresses.first, map.plan.device(at: address) == nil else { return [] }
             var moved = device
             moved.address = address
-            moved.reservedInRouter = map.plan.dhcpRange.contains(address) && device.reservedInRouter
+            moved.reservedInRouter = map.plan.keepsReservedMark(device.reservedInRouter, at: address)
             return [QuickFix(label: "Use \(address)", help: "Change \(device.name)’s listed address to \(address), where it answered",
                              device: moved)]
         case .wrongMAC:

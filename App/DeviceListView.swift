@@ -19,7 +19,7 @@ struct DeviceListView: View {
             ForEach(map.plan.sortedDevices) { device in
                 DeviceRow(
                     device: device,
-                    reserved: device.reservedInRouter && device.address.map(map.plan.dhcpRange.contains) == true,
+                    reserved: device.reservedInRouter && device.address.map(map.plan.isInDHCPRange) == true,
                     sighting: map.sighting(of: device),
                     warnings: map.warnings(for: device)
                 )

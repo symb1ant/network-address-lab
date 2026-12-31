@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AddressKit
+import AddressScan
 import AppKit
 import Foundation
 import SwiftUI
@@ -14,45 +15,81 @@ private func temporaryFileURL() throws -> URL {
     return folder.appending(path: "network.json")
 }
 
+/// Made-up connections for the network lookup, so tests never read the Mac's real settings.
+private let homeNetwork = NetworkSuggestion(subnet: try! Subnet("192.0.2.0/24"), interface: "en0",
+                                            address: IPv4Address("192.0.2.20")!, prefixLength: 24,
+                                            router: IPv4Address("192.0.2.1")!)
+private let otherNetwork = NetworkSuggestion(subnet: try! Subnet("198.51.100.0/24"), interface: "en5",
+                                             address: IPv4Address("198.51.100.20")!, prefixLength: 22, router: nil)
+
+/// A model that never touches the network: a fake scan and a fake network lookup.
+@MainActor
+private func makeModel(fileURL: URL, scan: @escaping AppModel.ScanFunction = fakeScan(),
+                       networks: [NetworkSuggestion] = [homeNetwork],
+                       blockedRetryDelay: Duration = .milliseconds(10)) -> AppModel {
+    AppModel(fileURL: fileURL, scan: scan, findNetworks: { networks }, blockedRetryDelay: blockedRetryDelay)
+}
+
 @MainActor
 struct AppModelTests {
     @Test func startsEmptyWithNoFile() throws {
-        let model = AppModel(fileURL: try temporaryFileURL())
+        let model = makeModel(fileURL: try temporaryFileURL())
         #expect(model.plan == nil)
         #expect(model.notice == nil)
     }
 
     @Test func savesAndReloads() throws {
         let url = try temporaryFileURL()
-        let model = AppModel(fileURL: url)
+        let model = makeModel(fileURL: url)
         let subnet = try Subnet("192.0.2.0/24")
         try model.setNetwork(subnet: subnet, dhcpRange: DHCPRange(first: subnet.host(100), last: subnet.host(199)))
         let printer = Device(name: "Printer", address: subnet.host(2), mac: MACAddress("00:00:5e:00:53:02"))
         try model.add(printer)
         try model.add(Device(name: "Laptop", mac: MACAddress("00:00:5e:00:53:03")))
 
-        let reloaded = AppModel(fileURL: url)
+        let reloaded = makeModel(fileURL: url)
         #expect(reloaded.plan == model.plan)
         #expect(reloaded.map?.nextFree == subnet.host(1))
 
         try reloaded.removeDevice(id: printer.id)
-        #expect(AppModel(fileURL: url).plan?.devices.map(\.name) == ["Laptop"])
+        #expect(makeModel(fileURL: url).plan?.devices.map(\.name) == ["Laptop"])
     }
 
     @Test func aRefusedChangeIsNotSaved() throws {
         let url = try temporaryFileURL()
-        let model = AppModel(fileURL: url)
+        let model = makeModel(fileURL: url)
         let subnet = try Subnet("192.0.2.0/24")
         try model.setNetwork(subnet: subnet, dhcpRange: DHCPRange(first: subnet.host(100), last: subnet.host(199)))
         try model.add(Device(name: "Router", address: subnet.host(1)))
         #expect(throws: PlanError.self) { try model.add(Device(name: "Copycat", address: subnet.host(1))) }
-        #expect(AppModel(fileURL: url).plan?.devices.count == 1)
+        #expect(makeModel(fileURL: url).plan?.devices.count == 1)
+    }
+
+    @Test func looksUpTheNetworkOnlyWithNoPlan() throws {
+        let url = try temporaryFileURL()
+        let model = makeModel(fileURL: url)
+        #expect(model.networkSuggestions == [homeNetwork])
+        #expect(model.router(on: homeNetwork.subnet) == homeNetwork.router)
+        try model.setNetwork(subnet: homeNetwork.subnet, dhcpRange: nil)
+        #expect(makeModel(fileURL: url).networkSuggestions.isEmpty)
+        try model.reset(movingToTrash: false)
+        #expect(model.networkSuggestions == [homeNetwork])
+    }
+
+    @Test func aNetworkWithNoRangeSavesAndReloads() throws {
+        let url = try temporaryFileURL()
+        let model = makeModel(fileURL: url)
+        try model.setNetwork(subnet: documentationSubnet, dhcpRange: nil)
+        let reloaded = makeModel(fileURL: url)
+        #expect(reloaded.plan == model.plan)
+        #expect(reloaded.plan?.dhcpRange == nil)
+        #expect(reloaded.map?.nextFree == nil)
     }
 
     @Test func setsAsideAnUnreadableFile() throws {
         let url = try temporaryFileURL()
         try Data("not json".utf8).write(to: url)
-        let model = AppModel(fileURL: url)
+        let model = makeModel(fileURL: url)
         #expect(model.plan == nil)
         #expect(model.notice?.contains("couldn’t be read") == true)
         let kept = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
@@ -81,7 +118,7 @@ private func fakeScan(unreachable: Int = 0, sightings: [Sighting] = [], failure:
 /// A model with the example network and a router at .1, scanning with `scan`.
 @MainActor
 private func modelWithRouter(at url: URL, scan: @escaping AppModel.ScanFunction) throws -> AppModel {
-    let model = AppModel(fileURL: url, scan: scan, blockedRetryDelay: .milliseconds(10))
+    let model = makeModel(fileURL: url, scan: scan, blockedRetryDelay: .milliseconds(10))
     if model.plan == nil {
         try model.setNetwork(subnet: documentationSubnet,
                              dhcpRange: DHCPRange(first: documentationSubnet.host(100), last: documentationSubnet.host(199)))
@@ -118,7 +155,7 @@ struct ScanningTests {
         #expect(model.map?.nextFree == documentationSubnet.host(3))
         #expect(FileManager.default.fileExists(atPath: model.scanFileURL.path))
 
-        let reloaded = AppModel(fileURL: url, scan: fakeScan())
+        let reloaded = makeModel(fileURL: url, scan: fakeScan())
         #expect(reloaded.lastScan == model.lastScan)
         #expect(reloaded.map?.nextFree == documentationSubnet.host(3))
     }
@@ -135,7 +172,7 @@ struct ScanningTests {
         #expect(model.scanState == .blocked(ProbeCounts(attempted: 253, sent: 1, unreachable: 252)))
         // The earlier good scan is kept, so .2 still isn't offered as free.
         #expect(model.map?.nextFree == documentationSubnet.host(3))
-        #expect(AppModel(fileURL: url).lastScan == good.lastScan)
+        #expect(makeModel(fileURL: url).lastScan == good.lastScan)
     }
 
     @Test func aScanBlockedOnceIsTriedAgainBeforeTheUserIsTold() async throws {
@@ -183,7 +220,7 @@ struct ScanningTests {
         let url = try temporaryFileURL()
         _ = try modelWithRouter(at: url, scan: fakeScan())
         try Data("not json".utf8).write(to: url.deletingLastPathComponent().appending(path: "last-scan.json"))
-        let model = AppModel(fileURL: url)
+        let model = makeModel(fileURL: url)
         #expect(model.lastScan == nil)
         #expect(model.plan != nil)
         #expect(model.notice == nil)
@@ -201,7 +238,7 @@ struct ScanningTests {
         router.address = documentationSubnet.host(5)
         try model.update(router)
         #expect(model.map?.warnings.isEmpty == true)
-        #expect(AppModel(fileURL: url).map?.warnings.isEmpty == true)
+        #expect(makeModel(fileURL: url).map?.warnings.isEmpty == true)
     }
 
     @Test func linkingReplacesTheMAC() async throws {
@@ -211,8 +248,37 @@ struct ScanningTests {
         await waitForScan(model)
         let router = try #require(model.plan?.devices.first)
         try model.link(router.id, to: mac(9))
-        #expect(AppModel(fileURL: url).plan?.devices.first?.mac == mac(9))
+        #expect(makeModel(fileURL: url).plan?.devices.first?.mac == mac(9))
         #expect(model.map?.status(of: documentationSubnet.host(2)) == .seen(model.plan!.devices[0]))
+    }
+}
+
+@MainActor
+struct NoRangeTests {
+    @Test func withNoRangeAScanCallsNothingFreeUntilTheRangeIsAdded() async throws {
+        let url = try temporaryFileURL()
+        let model = makeModel(fileURL: url, scan: fakeScan(sightings: [Sighting(address: documentationSubnet.host(1), mac: mac(1))]))
+        try model.setNetwork(subnet: documentationSubnet, dhcpRange: nil)
+        model.startScan()
+        await waitForScan(model)
+        let map = try #require(model.map)
+        #expect(map.nextFree == nil)
+        #expect(!documentationSubnet.hosts.contains { map.status(of: $0) == .free })
+        #expect(map.status(of: documentationSubnet.host(2)) == .maybeInDHCPRange)
+
+        try model.setNetwork(subnet: documentationSubnet,
+                             dhcpRange: DHCPRange(first: documentationSubnet.host(100), last: documentationSubnet.host(199)))
+        #expect(model.map?.nextFree == documentationSubnet.host(2))
+        #expect(makeModel(fileURL: url).map?.nextFree == documentationSubnet.host(2))
+    }
+
+    @Test func clearingTheRangeKeepsReservedMarks() throws {
+        let model = try modelWithRouter(at: try temporaryFileURL(), scan: fakeScan())
+        let camera = Device(name: "Camera", address: documentationSubnet.host(150), reservedInRouter: true)
+        try model.add(camera)
+        try model.setNetwork(subnet: documentationSubnet, dhcpRange: nil)
+        #expect(model.plan?.devices.first { $0.id == camera.id }?.reservedInRouter == true)
+        #expect(model.map?.warnings.isEmpty == true)
     }
 }
 
@@ -228,11 +294,11 @@ struct ReservedInRouterAppTests {
         camera.reservedInRouter = true
         try model.update(camera)
         #expect(AddressMap(plan: model.plan!, scan: nil).warnings.isEmpty)
-        #expect(AddressMap(plan: AppModel(fileURL: url).plan!, scan: nil).warnings.isEmpty)
+        #expect(AddressMap(plan: makeModel(fileURL: url).plan!, scan: nil).warnings.isEmpty)
 
         camera.reservedInRouter = false
         try model.update(camera)
-        #expect(AddressMap(plan: AppModel(fileURL: url).plan!, scan: nil).warnings.count == 1)
+        #expect(AddressMap(plan: makeModel(fileURL: url).plan!, scan: nil).warnings.count == 1)
     }
 }
 
@@ -253,7 +319,7 @@ struct ResetTests {
         #expect(!FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
         #expect(!FileManager.default.fileExists(atPath: model.scanFileURL.path(percentEncoded: false)))
 
-        let relaunched = AppModel(fileURL: url)
+        let relaunched = makeModel(fileURL: url)
         #expect(relaunched.plan == nil)
         #expect(relaunched.lastScan == nil)
     }
@@ -274,7 +340,7 @@ struct ImportExportTests {
         #expect(preview.added.map(\.device.name) == ["Printer"])
         try model.applyImport(preview)
 
-        let reloaded = AppModel(fileURL: url)
+        let reloaded = makeModel(fileURL: url)
         #expect(reloaded.plan?.device(at: documentationSubnet.host(2))?.notes == "Upstairs")
         #expect(reloaded.plan?.devices.count == 2)
     }
@@ -321,12 +387,47 @@ struct ViewSmokeTests {
         render(ImportPreviewView(preview: preview, fileName: "devices.csv", onImport: {}, onCancel: {}))
     }
 
-    @Test func setupScreenRenders() throws {
-        render(ContentView(model: AppModel(fileURL: try temporaryFileURL())))
+    @Test(arguments: [[homeNetwork], [otherNetwork, homeNetwork], []])
+    func setupScreenRenders(networks: [NetworkSuggestion]) throws {
+        let model = makeModel(fileURL: try temporaryFileURL(), networks: networks)
+        #expect(model.networkSuggestions == networks)
+        render(ContentView(model: model))
+        render(NetworkSettingsView(model: model, plan: nil, onDone: {}).frame(width: 460))
+    }
+
+    @Test func settingsRenderWithNoRange() throws {
+        let model = makeModel(fileURL: try temporaryFileURL())
+        try model.setNetwork(subnet: documentationSubnet, dhcpRange: nil)
+        render(NetworkSettingsView(model: model, plan: model.plan, onDone: {}).frame(width: 460))
+    }
+
+    @Test func theSetupTextSaysWhenThePrefixIsNot24() {
+        #expect(NetworkSettingsView.explanation(of: homeNetwork).contains("most home networks"))
+        let wide = NetworkSuggestion(subnet: documentationSubnet, interface: "en0", address: documentationSubnet.host(20),
+                                     prefixLength: 22, router: nil)
+        #expect(NetworkSettingsView.explanation(of: wide).contains("bigger"))
+        let narrow = NetworkSuggestion(subnet: documentationSubnet, interface: "en0", address: documentationSubnet.host(20),
+                                       prefixLength: 25, router: nil)
+        #expect(NetworkSettingsView.explanation(of: narrow).contains("aren’t on it"))
+    }
+
+    @Test func gridRendersWithNoRange() async throws {
+        let model = makeModel(fileURL: try temporaryFileURL(),
+                              scan: fakeScan(sightings: [Sighting(address: documentationSubnet.host(2), mac: mac(9))]))
+        try model.setNetwork(subnet: documentationSubnet, dhcpRange: nil)
+        try model.add(Device(name: "Camera", address: documentationSubnet.host(150), reservedInRouter: true))
+        render(ContentView(model: model))
+        model.startScan()
+        await waitForScan(model)
+        render(ContentView(model: model))
+        for number in [2, 3, 150] {
+            render(HostDetailView(map: model.map!, address: documentationSubnet.host(number), isNextFree: false,
+                                  warnings: [], hint: "Click to add a device at this address."))
+        }
     }
 
     @Test func listAndGridRender() throws {
-        let model = AppModel(fileURL: try temporaryFileURL())
+        let model = makeModel(fileURL: try temporaryFileURL())
         let subnet = try Subnet("192.0.2.0/24")
         try model.setNetwork(subnet: subnet, dhcpRange: DHCPRange(first: subnet.host(100), last: subnet.host(199)))
         try model.add(Device(name: "Router", address: subnet.host(1), mac: MACAddress("00:00:5e:00:53:01")))

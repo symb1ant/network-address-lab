@@ -22,12 +22,17 @@ enum ScanState: Equatable {
 @MainActor @Observable
 final class AppModel {
     typealias ScanFunction = @Sendable (Subnet, @escaping @Sendable (Double) -> Void) async throws -> ScanResult
+    /// Works out which networks the Mac is on, from its own settings only.
+    typealias NetworkLookup = @Sendable () -> [NetworkSuggestion]
 
     /// Nil until the user has entered a network.
     private(set) var plan: NetworkPlan?
     /// The last scan that wasn't blocked. It may be of another network, if the user changed it since.
     private(set) var lastScan: ScanResult?
     private(set) var scanState: ScanState = .idle
+    /// The networks the Mac is on, best first, as of the last `findNetworks()`. Looked up when there
+    /// is no plan, and when Network Settings opens.
+    private(set) var networkSuggestions: [NetworkSuggestion] = []
     /// Something the user should be told about loading, such as an unreadable file that was set aside.
     var notice: String?
     /// Set by the File menu; the window shows the matching file dialog and clears it.
@@ -36,6 +41,7 @@ final class AppModel {
     var scanFileURL: URL { fileURL.deletingLastPathComponent().appending(path: "last-scan.json") }
 
     private let runScan: ScanFunction
+    private let lookUpNetworks: NetworkLookup
     /// How long to wait before trying a blocked scan once more.
     private let blockedRetryDelay: Duration
     private var scanTask: Task<Void, Never>?
@@ -51,12 +57,25 @@ final class AppModel {
     }
 
     init(fileURL: URL = AppModel.defaultFileURL, scan: @escaping ScanFunction = { try await Scanner.scan($0, progress: $1) },
+         findNetworks: @escaping NetworkLookup = { NetworkSuggestion.current() },
          blockedRetryDelay: Duration = .seconds(2)) {
         self.fileURL = fileURL
         self.runScan = scan
+        self.lookUpNetworks = findNetworks
         self.blockedRetryDelay = blockedRetryDelay
         load()
         loadScan()
+        if plan == nil { self.findNetworks() }
+    }
+
+    /// Looks again at the Mac's connections. This never asks for local network access.
+    func findNetworks() {
+        networkSuggestions = lookUpNetworks()
+    }
+
+    /// The router of the Mac's connection to `subnet`, if the last lookup found one.
+    func router(on subnet: Subnet) -> IPv4Address? {
+        networkSuggestions.first { $0.subnet == subnet }?.router
     }
 
     /// The plan seen through the last scan. Nil until a network has been entered.
@@ -119,11 +138,13 @@ final class AppModel {
         lastScan = nil
         scanState = .idle
         notice = nil
+        findNetworks()
     }
 
     // MARK: Changing the plan
 
-    func setNetwork(subnet: Subnet, dhcpRange: DHCPRange) throws {
+    /// A nil range means the user doesn't know it yet.
+    func setNetwork(subnet: Subnet, dhcpRange: DHCPRange?) throws {
         var newPlan: NetworkPlan
         if let plan {
             newPlan = plan

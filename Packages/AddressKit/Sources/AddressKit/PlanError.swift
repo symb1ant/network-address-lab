@@ -12,6 +12,7 @@ public enum PlanError: Error, Hashable, Sendable, LocalizedError {
     case addressOutsideSubnet(IPv4Address, Subnet)
     case rangeOutsideSubnet(Subnet)
     case rangeReversed(first: IPv4Address, last: IPv4Address)
+    case rangeIncomplete
     case emptyName
     case noAddressOrMAC
     case addressTaken(IPv4Address, by: String)
@@ -38,6 +39,8 @@ public enum PlanError: Error, Hashable, Sendable, LocalizedError {
             "The DHCP range must be inside \(subnet), from .1 to .254."
         case .rangeReversed(let first, let last):
             "The DHCP range starts at \(first), after its end at \(last)."
+        case .rangeIncomplete:
+            "Fill in both ends of the DHCP range, or leave both empty if you don’t know it yet."
         case .emptyName:
             "Give the device a name."
         case .noAddressOrMAC:

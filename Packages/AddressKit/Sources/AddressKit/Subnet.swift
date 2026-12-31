@@ -29,6 +29,11 @@ public struct Subnet: Hashable, Sendable, CustomStringConvertible, Codable {
         self.network = network
     }
 
+    /// The /24 network an address is in, such as 192.0.2.0/24 for 192.0.2.20.
+    public init(containing address: IPv4Address) {
+        network = IPv4Address(value: address.value & 0xFFFF_FF00)
+    }
+
     public var description: String { "\(network)/\(Self.prefixLength)" }
 
     /// "192.0.2." for 192.0.2.0/24: the part every host shares.

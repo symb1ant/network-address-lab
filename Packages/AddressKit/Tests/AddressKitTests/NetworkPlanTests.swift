@@ -118,6 +118,39 @@ struct NetworkPlanTests {
         #expect(plan.subnet.description == "192.0.2.0/24")
     }
 
+    @Test func withNoRangeNothingIsFree() throws {
+        var plan = try NetworkPlan(subnet: Subnet("192.0.2.0/24"), dhcpRange: nil)
+        try plan.add(Device(name: "Router", address: address("192.0.2.1")))
+        let scan = ScanResult(date: .now, subnet: plan.subnet, interface: "en0",
+                              probes: ProbeCounts(attempted: 253, sent: 253),
+                              sightings: [Sighting(address: address("192.0.2.30"), mac: MACAddress("00:00:5e:00:53:30")!)])
+        for map in [AddressMap(plan: plan, scan: nil), AddressMap(plan: plan, scan: scan)] {
+            #expect(map.nextFree == nil)
+            #expect(!map.plan.subnet.hosts.contains { map.status(of: $0) == .free || map.status(of: $0) == .dhcpRange })
+            #expect(map.status(of: address("192.0.2.2")) == .maybeInDHCPRange)
+        }
+        #expect(AddressMap(plan: plan, scan: scan).status(of: address("192.0.2.30"))
+            == .unknown(MACAddress("00:00:5e:00:53:30")!, inDHCPRange: false))
+
+        try plan.setNetwork(subnet: plan.subnet, dhcpRange: DHCPRange(first: address("192.0.2.100"), last: address("192.0.2.199")))
+        #expect(AddressMap(plan: plan, scan: scan).nextFree == address("192.0.2.2"))
+    }
+
+    @Test func withNoRangeThereAreNoDHCPWarningsAndReservedMarksAreKept() throws {
+        let camera = Device(name: "Camera", address: address("192.0.2.150"), reservedInRouter: true)
+        let speaker = Device(name: "Speaker", address: address("192.0.2.151"))
+        var plan = try NetworkPlan(subnet: Subnet("192.0.2.0/24"), dhcpRange: nil, devices: [camera, speaker])
+        #expect(AddressMap(plan: plan, scan: nil).warnings.isEmpty)
+        #expect(plan.keepsReservedMark(true, at: address("192.0.2.20")))
+        #expect(!plan.keepsReservedMark(false, at: address("192.0.2.150")))
+
+        try plan.setNetwork(subnet: plan.subnet, dhcpRange: DHCPRange(first: address("192.0.2.100"), last: address("192.0.2.199")))
+        #expect(plan.devices.first { $0.name == "Camera" }?.reservedInRouter == true)
+        #expect(AddressMap(plan: plan, scan: nil).warnings == [.inDHCPRange(speaker, address("192.0.2.151"))])
+        #expect(!plan.keepsReservedMark(true, at: address("192.0.2.20")))
+        #expect(plan.keepsReservedMark(true, at: address("192.0.2.150")))
+    }
+
     @Test func sortsByAddressThenName() throws {
         let plan = try examplePlan()
         #expect(plan.sortedDevices.map(\.name) == ["Router", "Printer", "Laptop"])
@@ -130,14 +163,30 @@ struct PlanFileTests {
         let data = try PlanFile.encode(plan)
         #expect(try PlanFile.decode(data) == plan)
         let json = try #require(String(data: data, encoding: .utf8))
-        #expect(json.contains(#""version" : 1"#))
+        #expect(json.contains(#""version" : 2"#))
         #expect(json.contains(#""subnet" : "192.0.2.0/24""#))
         #expect(json.contains(#""mac" : "00:00:5e:00:53:01""#))
     }
 
     @Test func refusesANewerFormat() throws {
-        let data = Data(#"{"version": 2, "plan": {}}"#.utf8)
-        #expect(throws: PlanError.unsupportedFileVersion(2)) { try PlanFile.decode(data) }
+        let data = Data(#"{"version": 3, "plan": {}}"#.utf8)
+        #expect(throws: PlanError.unsupportedFileVersion(3)) { try PlanFile.decode(data) }
+    }
+
+    @Test func aPlanWithNoRangeSavesAndReloads() throws {
+        var plan = try NetworkPlan(subnet: Subnet("192.0.2.0/24"), dhcpRange: nil)
+        try plan.add(Device(name: "Router", address: address("192.0.2.1")))
+        let data = try PlanFile.encode(plan)
+        #expect(!String(decoding: data, as: UTF8.self).contains("dhcpRange"))
+        let reloaded = try PlanFile.decode(data)
+        #expect(reloaded == plan)
+        #expect(reloaded.dhcpRange == nil)
+    }
+
+    @Test func aVersion1FileStillLoads() throws {
+        let json = #"{"version": 1, "plan": {"subnet": "192.0.2.0/24", "dhcpRange": {"first": "192.0.2.100", "last": "192.0.2.199"}, "devices": []}}"#
+        let plan = try PlanFile.decode(Data(json.utf8))
+        #expect(plan.dhcpRange == DHCPRange(first: address("192.0.2.100"), last: address("192.0.2.199")))
     }
 
     @Test func refusesAFileThatBreaksTheRules() throws {

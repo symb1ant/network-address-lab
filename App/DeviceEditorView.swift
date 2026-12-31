@@ -34,10 +34,10 @@ struct DeviceEditorView: View {
             mac = MACAddress(macText)
             if mac == nil { problems.append(PlanError.invalidMAC(macText).localizedDescription) }
         }
-        // The mark only means something inside the DHCP range, so it isn't kept for an address outside it.
-        let inRange = address.map(plan.dhcpRange.contains) ?? false
+        // The mark only means something inside the DHCP range, so it isn't kept for an address outside
+        // it. With no range it is kept as it was.
         let device = Device(id: existing?.id ?? UUID(), name: name, address: address, mac: mac, notes: notes,
-                            reservedInRouter: inRange && reserved)
+                            reservedInRouter: plan.keepsReservedMark(reserved, at: address))
         // Don't ask for an address or MAC when one was typed but can't be read: that is already listed.
         let planProblems = plan.problems(with: device).filter { problems.isEmpty || $0 != .noAddressOrMAC }
         return (device, problems + planProblems.map { $0.localizedDescription })
@@ -55,7 +55,7 @@ struct DeviceEditorView: View {
                     .lineLimit(2...5)
             }
             .formStyle(.columns)
-            if let address = draft.device.address, plan.dhcpRange.contains(address) {
+            if let address = draft.device.address, plan.isInDHCPRange(address) {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("Reserved in the router", isOn: $reserved)
                     if reserved {

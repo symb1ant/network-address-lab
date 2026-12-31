@@ -61,7 +61,9 @@ public enum VersionedFile<Content: VersionedFileContent> {
 
 extension NetworkPlan: VersionedFileContent {
     public static let fileKey = "plan"
-    public static let currentFileVersion = 1
+    /// 2 since version 0.2, when the DHCP range became optional: version 0.1 can't read a plan
+    /// without one. Version 1 files always have a range, and still load.
+    public static let currentFileVersion = 2
 }
 
 extension ScanResult: VersionedFileContent {

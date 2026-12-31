@@ -196,19 +196,25 @@ struct ContentView: View {
                 } onUnknown: { sighting in
                     chosenUnknown = sighting
                 }
-                LegendView(scanned: map.scan != nil, hasWarnings: !map.warnings.isEmpty,
+                LegendView(scanned: map.scan != nil, hasRange: plan.dhcpRange != nil, hasWarnings: !map.warnings.isEmpty,
                            hasReserved: map.plan.devices.contains { device in
-                               device.reservedInRouter && device.address.map(map.plan.dhcpRange.contains) == true
+                               device.reservedInRouter && device.address.map(map.plan.isInDHCPRange) == true
                            })
             }
             .padding()
             .navigationTitle(plan.subnet.description)
-            .navigationSubtitle("DHCP \(plan.dhcpRange.first.description) – \(plan.dhcpRange.last.description)")
+            .navigationSubtitle(plan.dhcpRange.map { "DHCP \($0.first.description) – \($0.last.description)" }
+                ?? "DHCP range not set")
             .toolbar {
                 ToolbarItemGroup {
-                    NextFreeLabel(address: map.nextFree)
-                    CopyNextFreeButton(address: map.nextFree)
-                        .keyboardShortcut("c", modifiers: [.command, .shift])
+                    if plan.dhcpRange == nil {
+                        Button("Add the DHCP range to see the next free address") { editingNetwork = true }
+                            .help("Open Network Settings to add the range of addresses the router gives out")
+                    } else {
+                        NextFreeLabel(address: map.nextFree)
+                        CopyNextFreeButton(address: map.nextFree)
+                            .keyboardShortcut("c", modifiers: [.command, .shift])
+                    }
                     Button("Scan", systemImage: HostStyle.answeringSymbol) { model.startScan() }
                         .keyboardShortcut("r")
                         .disabled(model.isScanning)
@@ -295,7 +301,9 @@ struct ScanBanner: View {
                 }
             } else {
                 banner(symbol: "exclamationmark.triangle.fill", color: .yellow) {
-                    Text(model.lastScan == nil
+                    Text(map.plan.dhcpRange == nil
+                        ? "No scan yet. Until you add the DHCP range in Network Settings, no address is called free."
+                        : model.lastScan == nil
                         ? "No scan yet. “Free” only means not on your list and not in the DHCP range: something you haven’t listed may still be using it."
                         : "The last scan was of \(model.lastScan!.subnet.description), not this network. Until you scan, “free” doesn’t take into account what is answering.")
                 } actions: {

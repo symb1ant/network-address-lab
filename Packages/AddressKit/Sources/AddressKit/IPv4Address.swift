@@ -26,6 +26,11 @@ public struct IPv4Address: Hashable, Comparable, Sendable, CustomStringConvertib
         self.value = value
     }
 
+    /// 169.254.x.x: an address the Mac gives itself when no router gave it one.
+    public var isLinkLocal: Bool {
+        value >> 16 == 0xA9FE
+    }
+
     public var octets: [UInt8] {
         [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: value >> $0) }
     }

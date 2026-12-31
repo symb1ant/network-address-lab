@@ -21,7 +21,7 @@ struct HostDetailView: View {
     }
 
     private var status: HostStatus { map.status(of: address) }
-    private var inDHCPRange: Bool { map.plan.dhcpRange.contains(address) }
+    private var inDHCPRange: Bool { map.plan.isInDHCPRange(address) }
 
     private var heading: (title: String, symbol: String, style: HostStyle) {
         switch status {
@@ -31,6 +31,7 @@ struct HostDetailView: View {
         case .dhcpRange: ("DHCP range", HostStyle.dhcpRange.symbol, .dhcpRange)
         case .free: (isNextFree ? "Next free address" : "Free",
                      isNextFree ? HostStyle.nextFreeSymbol : HostStyle.free.symbol, .free)
+        case .maybeInDHCPRange: ("Nothing seen here", HostStyle.maybeInDHCPRange.symbol, .maybeInDHCPRange)
         }
     }
 
@@ -81,7 +82,7 @@ struct HostDetailView: View {
             }
         case .dhcpRange:
             lines.append(Line(symbol: HostStyle.dhcpRange.symbol, tint: .orange, title: "Handed out by the router",
-                              detail: "\(map.plan.dhcpRange.first.description) to \(map.plan.dhcpRange.last.description)"))
+                              detail: map.plan.dhcpRange.map { "\($0.first.description) to \($0.last.description)" }))
             lines.append(map.scan == nil ? scanLine : Line(symbol: "moon.zzz", title: "Nothing answered the last scan"))
         case .free:
             lines.append(Line(symbol: "checkmark.circle", tint: .green, title: "Not on your list or in the DHCP range"))
@@ -89,6 +90,10 @@ struct HostDetailView: View {
                 ? Line(symbol: "questionmark.circle", tint: .orange, title: "Not scanned yet",
                        detail: "Something you haven’t listed may still be using it.")
                 : Line(symbol: "moon.zzz", title: "Nothing answered the last scan"))
+        case .maybeInDHCPRange:
+            lines.append(Line(symbol: "questionmark.circle", tint: .secondary, title: "It may be in the router’s DHCP range",
+                              detail: "Add the range in Network Settings to see which addresses are free."))
+            lines.append(map.scan == nil ? scanLine : Line(symbol: "moon.zzz", title: "Nothing answered the last scan"))
         }
         return lines
     }

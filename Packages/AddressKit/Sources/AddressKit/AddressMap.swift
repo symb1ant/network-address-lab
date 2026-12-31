@@ -21,6 +21,9 @@ public enum HostStatus: Hashable, Sendable {
     case dhcpRange
     /// Not listed, not in the DHCP range, and not answering. Without a scan, only the first two.
     case free
+    /// Not listed and not answering, but the DHCP range isn't known, so the router might give this
+    /// address out: it is never called free.
+    case maybeInDHCPRange
 }
 
 /// Where a listed device was found in the last scan.
@@ -66,17 +69,19 @@ public struct AddressMap: Sendable {
             let presence: Presence = if scan == nil { .notScanned } else { macAt[address].map { .answering($0) } ?? .silent }
             return .listed(device, presence)
         }
-        let inRange = plan.dhcpRange.contains(address)
+        let inRange = plan.isInDHCPRange(address)
         if let mac = macAt[address] {
             if let device = deviceWith[mac] { return .seen(device) }
             return .unknown(mac, inDHCPRange: inRange)
         }
+        guard plan.dhcpRange != nil else { return .maybeInDHCPRange }
         return inRange ? .dhcpRange : .free
     }
 
-    /// The lowest free host address, or nil if none is left.
+    /// The lowest free host address, or nil if none is left. Always nil while the DHCP range isn't known.
     public var nextFree: IPv4Address? {
-        plan.subnet.hosts.first { status(of: $0) == .free }
+        guard plan.dhcpRange != nil else { return nil }
+        return plan.subnet.hosts.first { status(of: $0) == .free }
     }
 
     public func sighting(of device: Device) -> DeviceSighting {
