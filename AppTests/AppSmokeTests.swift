@@ -32,7 +32,7 @@ struct AppModelTests {
 
         let reloaded = AppModel(fileURL: url)
         #expect(reloaded.plan == model.plan)
-        #expect(reloaded.plan?.nextFree == subnet.host(1))
+        #expect(reloaded.map?.nextFree == subnet.host(1))
 
         try reloaded.removeDevice(id: printer.id)
         #expect(AppModel(fileURL: url).plan?.devices.map(\.name) == ["Laptop"])
@@ -60,6 +60,112 @@ struct AppModelTests {
     }
 }
 
+private let documentationSubnet = try! Subnet("192.0.2.0/24")
+
+private func mac(_ last: Int) -> MACAddress {
+    MACAddress(bytes: [0x00, 0x00, 0x5e, 0x00, 0x53, UInt8(last)])!
+}
+
+/// A stand-in for the real scanner, so tests never touch the network.
+private func fakeScan(unreachable: Int = 0, sightings: [Sighting] = [], failure: (any Error)? = nil) -> AppModel.ScanFunction {
+    { subnet, progress in
+        progress(0.5)
+        if let failure { throw failure }
+        return ScanResult(date: Date(timeIntervalSince1970: 1_800_000_000), subnet: subnet, interface: "en0",
+                          probes: ProbeCounts(attempted: 253, sent: 253 - unreachable, unreachable: unreachable),
+                          sightings: sightings)
+    }
+}
+
+/// A model with the example network and a router at .1, scanning with `scan`.
+@MainActor
+private func modelWithRouter(at url: URL, scan: @escaping AppModel.ScanFunction) throws -> AppModel {
+    let model = AppModel(fileURL: url, scan: scan)
+    if model.plan == nil {
+        try model.setNetwork(subnet: documentationSubnet,
+                             dhcpRange: DHCPRange(first: documentationSubnet.host(100), last: documentationSubnet.host(199)))
+        try model.add(Device(name: "Router", address: documentationSubnet.host(1), mac: mac(1)))
+    }
+    return model
+}
+
+@MainActor
+private func waitForScan(_ model: AppModel) async {
+    for _ in 0..<200 where model.isScanning {
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+}
+
+@MainActor
+struct ScanningTests {
+    @Test func aGoodScanIsShownSavedAndReloaded() async throws {
+        let url = try temporaryFileURL()
+        let sightings = [Sighting(address: documentationSubnet.host(1), mac: mac(1)),
+                         Sighting(address: documentationSubnet.host(2), mac: mac(9))]
+        let model = try modelWithRouter(at: url, scan: fakeScan(sightings: sightings))
+        model.startScan()
+        await waitForScan(model)
+        #expect(model.scanState == .idle)
+        #expect(model.map?.status(of: documentationSubnet.host(2)) == .unknown(mac(9), inDHCPRange: false))
+        #expect(model.map?.nextFree == documentationSubnet.host(3))
+        #expect(FileManager.default.fileExists(atPath: model.scanFileURL.path))
+
+        let reloaded = AppModel(fileURL: url, scan: fakeScan())
+        #expect(reloaded.lastScan == model.lastScan)
+        #expect(reloaded.map?.nextFree == documentationSubnet.host(3))
+    }
+
+    @Test func aBlockedScanIsReportedAndNeverSaved() async throws {
+        let url = try temporaryFileURL()
+        let good = try modelWithRouter(at: url, scan: fakeScan(sightings: [Sighting(address: documentationSubnet.host(2), mac: mac(9))]))
+        good.startScan()
+        await waitForScan(good)
+
+        let model = try modelWithRouter(at: url, scan: fakeScan(unreachable: 252))
+        model.startScan()
+        await waitForScan(model)
+        #expect(model.scanState == .blocked(ProbeCounts(attempted: 253, sent: 1, unreachable: 252)))
+        // The earlier good scan is kept, so .2 still isn't offered as free.
+        #expect(model.map?.nextFree == documentationSubnet.host(3))
+        #expect(AppModel(fileURL: url).lastScan == good.lastScan)
+    }
+
+    @Test func aFailedScanSaysWhy() async throws {
+        let subnet = documentationSubnet
+        let model = try modelWithRouter(at: try temporaryFileURL(),
+                                        scan: fakeScan(failure: PlanError.addressOutsideSubnet(subnet.host(1), subnet)))
+        model.startScan()
+        await waitForScan(model)
+        guard case .failed(let message) = model.scanState else {
+            Issue.record("expected a failure, got \(model.scanState)")
+            return
+        }
+        #expect(message.contains("192.0.2.1"))
+        #expect(model.lastScan == nil)
+    }
+
+    @Test func anUnreadableLastScanIsIgnored() throws {
+        let url = try temporaryFileURL()
+        _ = try modelWithRouter(at: url, scan: fakeScan())
+        try Data("not json".utf8).write(to: url.deletingLastPathComponent().appending(path: "last-scan.json"))
+        let model = AppModel(fileURL: url)
+        #expect(model.lastScan == nil)
+        #expect(model.plan != nil)
+        #expect(model.notice == nil)
+    }
+
+    @Test func linkingReplacesTheMAC() async throws {
+        let url = try temporaryFileURL()
+        let model = try modelWithRouter(at: url, scan: fakeScan(sightings: [Sighting(address: documentationSubnet.host(2), mac: mac(9))]))
+        model.startScan()
+        await waitForScan(model)
+        let router = try #require(model.plan?.devices.first)
+        try model.link(router.id, to: mac(9))
+        #expect(AppModel(fileURL: url).plan?.devices.first?.mac == mac(9))
+        #expect(model.map?.status(of: documentationSubnet.host(2)) == .seen(model.plan!.devices[0]))
+    }
+}
+
 @MainActor
 struct ViewSmokeTests {
     private func render(_ view: some View) {
@@ -78,6 +184,17 @@ struct ViewSmokeTests {
         let subnet = try Subnet("192.0.2.0/24")
         try model.setNetwork(subnet: subnet, dhcpRange: DHCPRange(first: subnet.host(100), last: subnet.host(199)))
         try model.add(Device(name: "Router", address: subnet.host(1), mac: MACAddress("00:00:5e:00:53:01")))
+        render(ContentView(model: model))
+    }
+
+    @Test func gridRendersAfterAScan() async throws {
+        let model = try modelWithRouter(at: try temporaryFileURL(), scan: fakeScan(sightings: [
+            Sighting(address: documentationSubnet.host(1), mac: mac(1)),
+            Sighting(address: documentationSubnet.host(2), mac: mac(9)),
+            Sighting(address: documentationSubnet.host(150), mac: mac(10)),
+        ]))
+        model.startScan()
+        await waitForScan(model)
         render(ContentView(model: model))
     }
 }

@@ -83,8 +83,9 @@ struct DeviceEditorView: View {
 
     private func fill() {
         switch request {
-        case .new(let address):
+        case .new(let address, let mac):
             addressText = address?.description ?? ""
+            macText = mac?.description ?? ""
         case .edit(let device):
             name = device.name
             addressText = device.address?.description ?? ""

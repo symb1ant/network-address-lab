@@ -5,12 +5,12 @@ import SwiftUI
 
 /// What the device editor sheet is for.
 enum EditorRequest: Identifiable {
-    case new(address: IPv4Address?)
+    case new(address: IPv4Address?, mac: MACAddress? = nil)
     case edit(Device)
 
     var id: String {
         switch self {
-        case .new(let address): "new-\(address?.description ?? "")"
+        case .new(let address, let mac): "new-\(address?.description ?? "")-\(mac?.description ?? "")"
         case .edit(let device): device.id.uuidString
         }
     }
@@ -23,12 +23,14 @@ struct ContentView: View {
     @State private var editor: EditorRequest?
     @State private var editingNetwork = false
     @State private var pendingDelete: Device?
+    @State private var chosenUnknown: Sighting?
+    @State private var linking: Sighting?
     @State private var errorMessage: String?
 
     var body: some View {
         Group {
-            if let plan = model.plan {
-                main(plan)
+            if let map = model.map {
+                main(map)
             } else {
                 NetworkSettingsView(model: model, plan: nil, onDone: {})
                     .frame(maxWidth: 460)
@@ -49,6 +51,34 @@ struct ContentView: View {
         .sheet(isPresented: $editingNetwork) {
             NetworkSettingsView(model: model, plan: model.plan) { editingNetwork = false }
                 .frame(width: 460)
+        }
+        .sheet(item: $linking) { sighting in
+            if let plan = model.plan {
+                LinkDeviceView(plan: plan, sighting: sighting) { device in
+                    do {
+                        try model.link(device.id, to: sighting.mac)
+                        selection = device.id
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                    linking = nil
+                } onCancel: {
+                    linking = nil
+                }
+            }
+        }
+        .confirmationDialog(
+            "Unknown device at \(chosenUnknown?.address.description ?? "")",
+            isPresented: Binding(get: { chosenUnknown != nil }, set: { if !$0 { chosenUnknown = nil } }),
+            presenting: chosenUnknown
+        ) { sighting in
+            Button("Add as Device…") { editor = .new(address: sighting.address, mac: sighting.mac) }
+            Button("Link to a Device on Your List…") { linking = sighting }
+                .disabled(model.plan?.devices.isEmpty ?? true)
+        } message: { sighting in
+            Text("It answered as \(sighting.mac.description)"
+                + (sighting.mac.isLocallyAdministered
+                    ? ", a private MAC address that may change. If it’s a device you’ve listed, link it." : "."))
         }
         .confirmationDialog(
             "Delete \(pendingDelete?.name ?? "this device")?",
@@ -77,10 +107,11 @@ struct ContentView: View {
         }
     }
 
-    private func main(_ plan: NetworkPlan) -> some View {
-        NavigationSplitView {
+    private func main(_ map: AddressMap) -> some View {
+        let plan = map.plan
+        return NavigationSplitView {
             DeviceListView(
-                plan: plan,
+                map: map,
                 selection: $selection,
                 onEdit: { editor = .edit($0) },
                 onDelete: { pendingDelete = $0 }
@@ -88,24 +119,30 @@ struct ContentView: View {
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
             .toolbar {
                 ToolbarItem {
-                    Button("Add Device", systemImage: "plus") { editor = .new(address: plan.nextFree) }
+                    Button("Add Device", systemImage: "plus") { editor = .new(address: map.nextFree) }
                         .help("Add a device to your list")
                 }
             }
         } detail: {
             VStack(alignment: .leading, spacing: 12) {
-                NoScanBanner()
-                AddressGridView(plan: plan, selection: $selection) { address in
+                ScanBanner(model: model, map: map)
+                AddressGridView(map: map, selection: $selection) { address in
                     editor = .new(address: address)
+                } onUnknown: { sighting in
+                    chosenUnknown = sighting
                 }
-                LegendView()
+                LegendView(scanned: map.scan != nil)
             }
             .padding()
             .navigationTitle(plan.subnet.description)
             .navigationSubtitle("DHCP \(plan.dhcpRange.first.description) – \(plan.dhcpRange.last.description)")
             .toolbar {
                 ToolbarItemGroup {
-                    NextFreeView(address: plan.nextFree)
+                    NextFreeView(address: map.nextFree)
+                    Button("Scan", systemImage: HostStyle.answeringSymbol) { model.startScan() }
+                        .keyboardShortcut("r")
+                        .disabled(model.isScanning)
+                        .help("Find what is answering on \(plan.subnet.description) (⌘R)")
                     Button("Network Settings", systemImage: "network") { editingNetwork = true }
                         .help("Change the network or its DHCP range")
                 }
@@ -123,20 +160,121 @@ struct ContentView: View {
     }
 }
 
-/// Until scanning arrives in milestone 2, "free" can't take into account what is answering.
-struct NoScanBanner: View {
+/// Above the grid: what the last scan says, a scan in progress, or why a scan didn't work.
+struct ScanBanner: View {
+    let model: AppModel
+    let map: AddressMap
+
+    private static let localNetworkSettings =
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!
+
     var body: some View {
-        Label {
-            Text("No scan yet. “Free” only means not on your list and not in the DHCP range: "
-                + "something you haven’t listed may still be using it.")
-        } icon: {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.yellow)
+        switch model.scanState {
+        case .scanning(let progress):
+            banner(symbol: HostStyle.answeringSymbol, color: .blue) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Scanning \(map.plan.subnet.description)…")
+                    ProgressView(value: progress).frame(maxWidth: 320)
+                }
+            } actions: {
+                Button("Cancel") { model.cancelScan() }
+            }
+        case .blocked(let probes):
+            banner(symbol: "hand.raised.fill", color: .red) {
+                Text("macOS blocked the scan (\(probes.unreachable) of \(probes.attempted) addresses refused), "
+                    + "so it says nothing about which addresses are free. Allow Network Address Lab under "
+                    + "Privacy & Security › Local Network in System Settings, then scan again.")
+            } actions: {
+                Button("Open Settings") { NSWorkspace.shared.open(Self.localNetworkSettings) }
+                Button("Scan Again") { model.startScan() }
+            }
+        case .failed(let message):
+            banner(symbol: "exclamationmark.triangle.fill", color: .orange) {
+                Text(message)
+            } actions: {
+                Button("Try Again") { model.startScan() }
+            }
+        case .idle:
+            if let scan = map.scan {
+                let unknown = map.unknownSightings.count
+                banner(symbol: "clock", color: .secondary) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Last scan \(Text(scan.date, style: .relative)) ago, on \(scan.interface): \(scan.sightings.count) answering, \(unknown) unknown.")
+                        Text("macOS remembers devices for up to about 20 minutes, so one that has just left may still show as answering.")
+                            .foregroundStyle(.secondary)
+                    }
+                } actions: {
+                    Button("Scan Again") { model.startScan() }
+                }
+            } else {
+                banner(symbol: "exclamationmark.triangle.fill", color: .yellow) {
+                    Text(model.lastScan == nil
+                        ? "No scan yet. “Free” only means not on your list and not in the DHCP range: something you haven’t listed may still be using it."
+                        : "The last scan was of \(model.lastScan!.subnet.description), not this network. Until you scan, “free” doesn’t take into account what is answering.")
+                } actions: {
+                    Button("Scan") { model.startScan() }
+                }
+            }
+        }
+    }
+
+    private func banner(symbol: String, color: Color, @ViewBuilder content: () -> some View,
+                        @ViewBuilder actions: () -> some View) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: symbol).foregroundStyle(color)
+            // A line limit keeps the banner short however narrow the window is measured.
+            content()
+                .lineLimit(4)
+                .layoutPriority(1)
+            Spacer(minLength: 8)
+            actions()
+                .fixedSize()
         }
         .font(.callout)
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.yellow.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// Picks the listed device an unknown MAC belongs to. Its MAC is replaced with the one seen.
+struct LinkDeviceView: View {
+    let plan: NetworkPlan
+    let sighting: Sighting
+    let onLink: (Device) -> Void
+    let onCancel: () -> Void
+    @State private var choice: Device.ID?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Link \(sighting.mac.description) to a Device").font(.headline)
+            Text("It answered at \(sighting.address.description). The device you pick will be matched by this MAC address from now on, replacing the one it had.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            List(plan.sortedDevices, selection: $choice) { device in
+                VStack(alignment: .leading) {
+                    Text(device.name)
+                    Text([device.address?.description, device.mac?.description].compactMap(\.self).joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .tag(device.id)
+            }
+            .frame(minHeight: 200)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("Link") {
+                    if let device = plan.devices.first(where: { $0.id == choice }) { onLink(device) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(choice == nil)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
     }
 }
 
