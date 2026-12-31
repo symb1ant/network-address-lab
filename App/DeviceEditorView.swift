@@ -86,7 +86,7 @@ struct DeviceEditorView: View {
                 Spacer()
                 Button("Cancel", role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
-                Button("Save") { save(draft.device) }
+                Button("Save", action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!draft.problems.isEmpty)
             }
@@ -110,7 +110,12 @@ struct DeviceEditorView: View {
         }
     }
 
-    private func save(_ device: Device) {
+    /// Reads the fields when Save is pressed, not when the button was drawn: pressing Return can run
+    /// an action captured as soon as the button was enabled, which saved only the first letter typed.
+    private func save() {
+        let draft = draft
+        guard draft.problems.isEmpty else { return }
+        let device = draft.device
         do {
             if existing == nil { try model.add(device) } else { try model.update(device) }
             onSaved(device.id)
