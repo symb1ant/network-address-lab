@@ -32,8 +32,8 @@ targets:
         # Shown by macOS when it asks for the local network permission.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Looks for devices on your local network, to show which addresses are in use and which are free."
         INFOPLIST_KEY_NSHumanReadableCopyright: "© 2026 symb1ant. Licensed under the GNU GPL v3 or later; provided as is with no warranty."
-        MARKETING_VERSION: "0.2"
-        CURRENT_PROJECT_VERSION: "2"
+        MARKETING_VERSION: "0.2.1"
+        CURRENT_PROJECT_VERSION: "3"
         GENERATE_INFOPLIST_FILE: YES
         # Drawn by Tools/make-icon.swift.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

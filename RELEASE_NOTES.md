@@ -1,20 +1,14 @@
-Network Address Lab 0.2 for macOS.
+Network Address Lab 0.2.1 for macOS.
 
 **Download:** `Network-Address-Lab-macOS.zip` below.
 
-## What's new
+## Fixed
 
-- **Easier first run.** The setup screen opens already filled in with the network your Mac is on,
-  read from the Mac's own settings. With more than one connection, such as Wi-Fi and Ethernet, you
-  can pick which one. Open Router Page takes you to the router, where its DHCP range can be found.
-- **The DHCP range is optional.** A Mac can't find out the router's range, so you can carry on
-  without it and add it later in Network Settings. Until then, no address is called free: they show
-  as "may be in the DHCP range", because the router might give any of them out.
+- Adding or editing a device and pressing Return to save kept only the first letter of the name.
+  The whole name is now saved.
 
-## Before you update
-
-0.2 saves your list in a new format. Once 0.2 has saved it, version 0.1 can't open it. To keep a
-copy that 0.1 can read, export your devices (File > Export Devices…) before updating.
+If you're updating from 0.1, see the [0.2 release notes](https://github.com/symb1ant/network-address-lab/releases/tag/v0.2):
+once 0.2 or later saves your list, 0.1 can't open it.
 
 ## Install
 
