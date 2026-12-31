@@ -15,6 +15,7 @@ struct DeviceEditorView: View {
     @State private var addressText = ""
     @State private var macText = ""
     @State private var notes = ""
+    @State private var reserved = false
     @State private var saveError: String?
 
     private var existing: Device? {
@@ -33,7 +34,10 @@ struct DeviceEditorView: View {
             mac = MACAddress(macText)
             if mac == nil { problems.append(PlanError.invalidMAC(macText).localizedDescription) }
         }
-        let device = Device(id: existing?.id ?? UUID(), name: name, address: address, mac: mac, notes: notes)
+        // The mark only means something inside the DHCP range, so it isn't kept for an address outside it.
+        let inRange = address.map(plan.dhcpRange.contains) ?? false
+        let device = Device(id: existing?.id ?? UUID(), name: name, address: address, mac: mac, notes: notes,
+                            reservedInRouter: inRange && reserved)
         // Don't ask for an address or MAC when one was typed but can't be read: that is already listed.
         let planProblems = plan.problems(with: device).filter { problems.isEmpty || $0 != .noAddressOrMAC }
         return (device, problems + planProblems.map { $0.localizedDescription })
@@ -52,10 +56,21 @@ struct DeviceEditorView: View {
             }
             .formStyle(.columns)
             if let address = draft.device.address, plan.dhcpRange.contains(address) {
-                Label("This address is inside the DHCP range, so the router may hand it to another device.",
-                      systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Reserved in the router", isOn: $reserved)
+                    if reserved {
+                        Text("The router has been set to always give this device \(address.description), so it won’t be warned about.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Label("This address is inside the DHCP range, so the router may hand it to another device. "
+                            + "If you’ve reserved it for this device in the router, turn on Reserved.",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
             if !draft.problems.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -91,6 +106,7 @@ struct DeviceEditorView: View {
             addressText = device.address?.description ?? ""
             macText = device.mac?.description ?? ""
             notes = device.notes
+            reserved = device.reservedInRouter
         }
     }
 

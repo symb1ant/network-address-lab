@@ -182,6 +182,26 @@ struct ScanningTests {
 }
 
 @MainActor
+struct ReservedInRouterAppTests {
+    @Test func markingAsReservedClearsTheWarningAndSurvivesARelaunch() throws {
+        let url = try temporaryFileURL()
+        let model = try modelWithRouter(at: url, scan: fakeScan())
+        var camera = Device(name: "Camera", address: documentationSubnet.host(150))
+        try model.add(camera)
+        #expect(AddressMap(plan: model.plan!, scan: nil).warnings.count == 1)
+
+        camera.reservedInRouter = true
+        try model.update(camera)
+        #expect(AddressMap(plan: model.plan!, scan: nil).warnings.isEmpty)
+        #expect(AddressMap(plan: AppModel(fileURL: url).plan!, scan: nil).warnings.isEmpty)
+
+        camera.reservedInRouter = false
+        try model.update(camera)
+        #expect(AddressMap(plan: AppModel(fileURL: url).plan!, scan: nil).warnings.count == 1)
+    }
+}
+
+@MainActor
 struct ImportExportTests {
     @Test func exportDeleteImportBringsTheDeviceBack() throws {
         let url = try temporaryFileURL()

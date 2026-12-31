@@ -180,14 +180,19 @@ struct ContentView: View {
                 } onUnknown: { sighting in
                     chosenUnknown = sighting
                 }
-                LegendView(scanned: map.scan != nil, hasWarnings: !map.warnings.isEmpty)
+                LegendView(scanned: map.scan != nil, hasWarnings: !map.warnings.isEmpty,
+                           hasReserved: map.plan.devices.contains { device in
+                               device.reservedInRouter && device.address.map(map.plan.dhcpRange.contains) == true
+                           })
             }
             .padding()
             .navigationTitle(plan.subnet.description)
             .navigationSubtitle("DHCP \(plan.dhcpRange.first.description) – \(plan.dhcpRange.last.description)")
             .toolbar {
                 ToolbarItemGroup {
-                    NextFreeView(address: map.nextFree)
+                    NextFreeLabel(address: map.nextFree)
+                    CopyNextFreeButton(address: map.nextFree)
+                        .keyboardShortcut("c", modifiers: [.command, .shift])
                     Button("Scan", systemImage: HostStyle.answeringSymbol) { model.startScan() }
                         .keyboardShortcut("r")
                         .disabled(model.isScanning)
@@ -344,31 +349,46 @@ struct LinkDeviceView: View {
     }
 }
 
-/// The toolbar's "Next free" address, with a button that copies it.
-struct NextFreeView: View {
+/// The toolbar's "Next free" address.
+struct NextFreeLabel: View {
+    let address: IPv4Address?
+
+    var body: some View {
+        Group {
+            if let address {
+                HStack(spacing: 6) {
+                    Text("Next free:").foregroundStyle(.secondary)
+                    Text(address.description).monospacedDigit().textSelection(.enabled)
+                }
+            } else {
+                Text("No free address").foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize()
+        .padding(.horizontal, 6)
+    }
+}
+
+/// Copies the next free address. Icon only, like other toolbar buttons, so the toolbar never has to
+/// cut its label short; the icon turns into a tick for a moment after copying.
+struct CopyNextFreeButton: View {
     let address: IPv4Address?
     @State private var copied = false
 
     var body: some View {
-        if let address {
-            HStack(spacing: 6) {
-                Text("Next free:").foregroundStyle(.secondary)
-                Text(address.description).monospacedDigit().textSelection(.enabled)
-                Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(address.description, forType: .string)
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        copied = false
-                    }
-                }
-                .labelStyle(.titleAndIcon)
-                .help("Copy \(address.description) to the clipboard")
+        Button {
+            guard let address else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(address.description, forType: .string)
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                copied = false
             }
-            .padding(.horizontal, 4)
-        } else {
-            Text("No free address").foregroundStyle(.secondary)
+        } label: {
+            Label(copied ? "Copied" : "Copy Next Free Address", systemImage: copied ? "checkmark" : "doc.on.doc")
         }
+        .disabled(address == nil)
+        .help(address.map { "Copy \($0.description) to the clipboard" } ?? "There is no free address to copy")
     }
 }

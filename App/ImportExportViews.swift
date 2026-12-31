@@ -130,6 +130,7 @@ private struct ChangeLine: View {
         describe("Address", before.address?.description ?? "", after.address?.description ?? "")
         describe("MAC", before.mac?.description ?? "", after.mac?.description ?? "")
         describe("Notes", before.notes, after.notes)
+        describe("Reserved in router", before.reservedInRouter ? "yes" : "", after.reservedInRouter ? "yes" : "")
         return lines
     }
 

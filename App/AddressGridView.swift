@@ -9,6 +9,7 @@ enum HostStyle: CaseIterable {
 
     static let answeringSymbol = "dot.radiowaves.left.and.right"
     static let nextFreeSymbol = "arrow.right.circle.fill"
+    static let reservedSymbol = "pin.fill"
 
     var title: String {
         switch self {
@@ -49,12 +50,15 @@ enum HostStyle: CaseIterable {
 private struct Cell {
     let style: HostStyle
     let answering: Bool
-    let detail: String
+    private(set) var detail: String
+    /// A listed device inside the DHCP range that the router has been set to always give this address.
+    var reserved = false
 
-    init(_ status: HostStatus, isNextFree: Bool, scanned: Bool) {
+    init(_ status: HostStatus, isNextFree: Bool, scanned: Bool, inDHCPRange: Bool) {
         switch status {
         case .listed(let device, let presence):
             style = .listed
+            reserved = inDHCPRange && device.reservedInRouter
             switch presence {
             case .notScanned:
                 answering = false
@@ -68,6 +72,7 @@ private struct Cell {
                     ? "\(device.name), answering"
                     : "\(device.name); answered as \(mac.description), a different MAC address"
             }
+            if reserved { detail += ", reserved in the router" }
         case .seen(let device):
             style = .seen
             answering = true
@@ -96,7 +101,7 @@ struct AddressGridView: View {
     let onAddAt: (IPv4Address) -> Void
     let onUnknown: (Sighting) -> Void
 
-    private let columns = Array(repeating: GridItem(.flexible(minimum: 30), spacing: 4), count: 16)
+    private let columns = Array(repeating: GridItem(.flexible(minimum: 27), spacing: 4), count: 16)
 
     var body: some View {
         let nextFree = map.nextFree
@@ -113,7 +118,8 @@ struct AddressGridView: View {
                     HostCell(
                         number: map.plan.subnet.hostNumber(of: address) ?? 0,
                         address: address,
-                        cell: Cell(status, isNextFree: address == nextFree, scanned: scanned),
+                        cell: Cell(status, isNextFree: address == nextFree, scanned: scanned,
+                                   inDHCPRange: map.plan.dhcpRange.contains(address)),
                         isSelected: device != nil && device?.id == selection,
                         isNextFree: address == nextFree,
                         warnings: warnings[address] ?? [],
@@ -158,6 +164,9 @@ private struct HostCell: View {
                 HStack(spacing: 2) {
                     Image(systemName: isNextFree ? HostStyle.nextFreeSymbol : cell.style.symbol)
                         .opacity(cell.style == .free && !isNextFree ? 0.45 : 0.9)
+                    if cell.reserved {
+                        Image(systemName: HostStyle.reservedSymbol)
+                    }
                     if cell.answering {
                         Image(systemName: HostStyle.answeringSymbol)
                     }
@@ -200,6 +209,7 @@ struct WarningBadge: View {
 struct LegendView: View {
     let scanned: Bool
     var hasWarnings = false
+    var hasReserved = false
 
     var body: some View {
         // Wraps onto a second line in a narrow window rather than truncating.
@@ -238,6 +248,13 @@ struct LegendView: View {
             } icon: {
                 Image(systemName: HostStyle.answeringSymbol).font(.system(size: 10, weight: .semibold))
                     .frame(width: 18, height: 18)
+            }
+        }
+        if hasReserved {
+            Label {
+                Text("Reserved in router")
+            } icon: {
+                swatch(HostStyle.reservedSymbol, style: .listed)
             }
         }
         if hasWarnings {

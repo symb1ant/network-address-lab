@@ -9,14 +9,31 @@ public struct Device: Identifiable, Hashable, Sendable, Codable {
     public var address: IPv4Address?
     public var mac: MACAddress?
     public var notes: String
+    /// The router has been set to always give this device its address (a DHCP reservation), so
+    /// being inside the DHCP range is expected rather than a problem.
+    public var reservedInRouter: Bool
 
     public init(id: UUID = UUID(), name: String, address: IPv4Address? = nil, mac: MACAddress? = nil,
-                notes: String = "") {
+                notes: String = "", reservedInRouter: Bool = false) {
         self.id = id
         self.name = name
         self.address = address
         self.mac = mac
         self.notes = notes
+        self.reservedInRouter = reservedInRouter
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, address, mac, notes, reservedInRouter }
+
+    // Written out so that lists saved before `reservedInRouter` existed still load.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        address = try container.decodeIfPresent(IPv4Address.self, forKey: .address)
+        mac = try container.decodeIfPresent(MACAddress.self, forKey: .mac)
+        notes = try container.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        reservedInRouter = try container.decodeIfPresent(Bool.self, forKey: .reservedInRouter) ?? false
     }
 }
 

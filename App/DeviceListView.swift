@@ -19,6 +19,7 @@ struct DeviceListView: View {
             ForEach(map.plan.sortedDevices) { device in
                 DeviceRow(
                     device: device,
+                    reserved: device.reservedInRouter && device.address.map(map.plan.dhcpRange.contains) == true,
                     sighting: map.sighting(of: device),
                     warnings: map.warnings(for: device)
                 )
@@ -50,16 +51,23 @@ struct DeviceListView: View {
 
 private struct DeviceRow: View {
     let device: Device
+    let reserved: Bool
     let sighting: DeviceSighting
     let warnings: [AddressWarning]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(device.name).fontWeight(.medium)
-            Text(device.address?.description ?? "No address")
-                .monospacedDigit()
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(device.address?.description ?? "No address")
+                    .monospacedDigit()
+                if reserved {
+                    Badge(text: "reserved in router", color: .blue)
+                        .help("The router has been set to always give this device its address.")
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
             if let mac = device.mac {
                 HStack(spacing: 6) {
                     Text(mac.description)

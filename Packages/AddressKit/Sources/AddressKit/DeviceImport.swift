@@ -50,7 +50,8 @@ public struct ImportPreview: Hashable, Sendable {
                     throw CSVImportError(row: row.row, "It is the same device as row \(earlier) (\(existing.name)).")
                 }
                 matched[existing.id] = row.row
-                let updated = Device(id: existing.id, name: row.name, address: row.address, mac: row.mac, notes: row.notes)
+                let updated = Device(id: existing.id, name: row.name, address: row.address, mac: row.mac, notes: row.notes,
+                                     reservedInRouter: row.reserved ?? existing.reservedInRouter)
                 if updated == existing {
                     unchanged += 1
                 } else {
@@ -58,7 +59,8 @@ public struct ImportPreview: Hashable, Sendable {
                 }
                 incoming.append((row.row, updated))
             } else {
-                let device = Device(name: row.name, address: row.address, mac: row.mac, notes: row.notes)
+                let device = Device(name: row.name, address: row.address, mac: row.mac, notes: row.notes,
+                                    reservedInRouter: row.reserved ?? false)
                 added.append(Addition(device: device, row: row.row))
                 incoming.append((row.row, device))
             }

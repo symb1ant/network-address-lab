@@ -18,10 +18,10 @@ struct DeviceCSVTests {
     @Test func exportsAHeaderThenDevicesByAddress() throws {
         let csv = DeviceCSV.export(try examplePlan())
         #expect(csv == """
-            name,address,mac,notes\r
-            Router,192.0.2.1,00:00:5e:00:53:01,\r
-            Printer,192.0.2.2,00:00:5e:00:53:02,Upstairs\r
-            Laptop,,00:00:5e:00:53:03,\r
+            name,address,mac,notes,reserved\r
+            Router,192.0.2.1,00:00:5e:00:53:01,,\r
+            Printer,192.0.2.2,00:00:5e:00:53:02,Upstairs,\r
+            Laptop,,00:00:5e:00:53:03,,\r
 
             """)
     }
@@ -31,7 +31,7 @@ struct DeviceCSVTests {
         try plan.add(Device(name: "Speaker, \"big\"", address: subnet.host(9), notes: "Line one\nLine two"))
         try plan.add(Device(name: "=SUM(A1)", address: subnet.host(8)))
         let csv = DeviceCSV.export(plan)
-        #expect(csv.contains("\"Speaker, \"\"big\"\"\",192.0.2.9,,\"Line one\nLine two\""))
+        #expect(csv.contains("\"Speaker, \"\"big\"\"\",192.0.2.9,,\"Line one\nLine two\","))
         #expect(csv.contains("'=SUM(A1),192.0.2.8"))
 
         let rows = try DeviceCSV.read(csv, subnet: subnet).rows
@@ -70,6 +70,7 @@ struct DeviceCSVTests {
         ("name,address\nRou\"ter,192.0.2.1\n", 2, "quote mark appears in the middle"),
         ("address,mac\n192.0.2.1,\n", 1, "including “name”"),
         ("name,Name\nRouter,Router\n", 1, "appears twice"),
+        ("name,address,reserved\nCamera,150,maybe\n", 2, "should be yes, no or empty"),
     ])
     func saysWhichRowIsBad(csv: String, row: Int, reason: String) throws {
         let error = try #require(readError(csv))
@@ -150,5 +151,52 @@ struct ImportPreviewTests {
         let preview = try ImportPreview(csv: csv, into: plan)
         #expect(preview.changed.count == 2)
         #expect(preview.result.device(at: subnet.host(1))?.name == "Printer")
+    }
+}
+
+struct ReservedInRouterTests {
+    @Test func aReservedDeviceInTheRangeHasNoWarning() throws {
+        var plan = try examplePlan()
+        var camera = Device(name: "Camera", address: subnet.host(150))
+        try plan.add(camera)
+        #expect(AddressMap(plan: plan, scan: nil).warnings.count == 1)
+
+        camera.reservedInRouter = true
+        try plan.update(camera)
+        #expect(AddressMap(plan: plan, scan: nil).warnings.isEmpty)
+
+        camera.reservedInRouter = false
+        try plan.update(camera)
+        #expect(AddressMap(plan: plan, scan: nil).warnings == [.inDHCPRange(camera, subnet.host(150))])
+    }
+
+    @Test func listsSavedBeforeTheMarkStillLoad() throws {
+        let json = #"{"version": 1, "plan": {"subnet": "192.0.2.0/24", "dhcpRange": {"first": "192.0.2.100", "last": "192.0.2.199"}, "devices": [{"id": "6B1C1D52-6C0E-4C4B-9C1B-2D0A3E4F5A6B", "name": "Router", "address": "192.0.2.1", "notes": ""}]}}"#
+        let plan = try PlanFile.decode(Data(json.utf8))
+        #expect(plan.devices.first?.reservedInRouter == false)
+    }
+
+    @Test func theMarkSurvivesSavingAndCSV() throws {
+        var plan = try examplePlan()
+        try plan.add(Device(name: "Camera", address: subnet.host(150), reservedInRouter: true))
+        #expect(try PlanFile.decode(PlanFile.encode(plan)).device(at: subnet.host(150))?.reservedInRouter == true)
+
+        let csv = DeviceCSV.export(plan)
+        #expect(csv.contains("Camera,192.0.2.150,,,yes\r\n"))
+        let camera = try #require(plan.device(at: subnet.host(150)))
+        plan.removeDevice(id: camera.id)
+        let preview = try ImportPreview(csv: csv, into: plan)
+        #expect(preview.result.device(at: subnet.host(150))?.reservedInRouter == true)
+    }
+
+    @Test func aFileWithoutTheColumnLeavesTheMarkAlone() throws {
+        var plan = try examplePlan()
+        try plan.add(Device(name: "Camera", address: subnet.host(150), reservedInRouter: true))
+        let preview = try ImportPreview(csv: "name,address\nCamera,150\n", into: plan)
+        #expect(!preview.changesAnything)
+        #expect(preview.result.device(at: subnet.host(150))?.reservedInRouter == true)
+
+        let cleared = try ImportPreview(csv: "name,address,reserved\nCamera,150,no\n", into: plan)
+        #expect(cleared.changed.first?.after.reservedInRouter == false)
     }
 }

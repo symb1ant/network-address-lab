@@ -43,45 +43,74 @@ struct WarningsView: View {
     }
 
     private func row(_ warning: AddressWarning) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(warning.title).fontWeight(.medium)
-                Text(warning.message)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
+        let text = VStack(alignment: .leading, spacing: 2) {
+            Text(warning.title).fontWeight(.medium)
+            Text(warning.message)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+        }
+        .font(.callout)
+        let buttons = HStack(spacing: 6) {
+            ForEach(quickFixes(for: warning)) { fix in
+                Button(fix.label) { fixError = onFix(fix.device) }
+                    .help(fix.help)
             }
-            .font(.callout)
-            .layoutPriority(1)
-            Spacer(minLength: 8)
-            HStack(spacing: 6) {
-                if let fix = quickFix(for: warning) {
-                    Button(fix.label) { fixError = onFix(fix.device) }
-                        .help(fix.help)
-                }
-                Button("Edit…") { onEdit(warning.device) }
+            Button("Edit…") { onEdit(warning.device) }
+        }
+        .fixedSize()
+        // Buttons beside the message when there's room, under it when the window is narrow, so the
+        // buttons never set the window's smallest width.
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                text.frame(minWidth: 260, alignment: .leading)
+                Spacer(minLength: 8)
+                buttons
             }
-            .fixedSize()
+            VStack(alignment: .leading, spacing: 6) {
+                text.frame(maxWidth: .infinity, alignment: .leading)
+                buttons
+            }
         }
         .contentShape(Rectangle())
         .onTapGesture { onSelect(warning.device) }
     }
 
-    /// The one-click correction for a warning, where there is an obvious one.
-    private func quickFix(for warning: AddressWarning) -> (label: String, help: String, device: Device)? {
-        var device = warning.device
+    private struct QuickFix: Identifiable {
+        let label: String
+        let help: String
+        let device: Device
+        var id: String { label }
+    }
+
+    /// The one-click corrections for a warning, where there are obvious ones.
+    private func quickFixes(for warning: AddressWarning) -> [QuickFix] {
+        let device = warning.device
         switch warning {
         case .inDHCPRange(_, let address):
-            guard let free = map.nextFree else { return nil }
-            device.address = free
-            return ("Move to \(free)", "Change \(device.name)’s listed address from \(address) to the next free address, \(free)", device)
+            var reserved = device
+            reserved.reservedInRouter = true
+            var fixes = [QuickFix(label: "Mark as Reserved",
+                                  help: "Say that the router has been set to always give \(device.name) \(address)",
+                                  device: reserved)]
+            if let free = map.nextFree {
+                var moved = device
+                moved.address = free
+                fixes.append(QuickFix(label: "Move to \(free)",
+                                      help: "Change \(device.name)’s listed address from \(address) to the next free address, \(free)",
+                                      device: moved))
+            }
+            return fixes
         case .moved(_, _, let addresses):
-            guard addresses.count == 1, let address = addresses.first, map.plan.device(at: address) == nil else { return nil }
-            device.address = address
-            return ("Use \(address)", "Change \(device.name)’s listed address to \(address), where it answered", device)
+            guard addresses.count == 1, let address = addresses.first, map.plan.device(at: address) == nil else { return [] }
+            var moved = device
+            moved.address = address
+            moved.reservedInRouter = map.plan.dhcpRange.contains(address) && device.reservedInRouter
+            return [QuickFix(label: "Use \(address)", help: "Change \(device.name)’s listed address to \(address), where it answered",
+                             device: moved)]
         case .wrongMAC:
             // Either the MAC on the list is wrong or another device has taken the address: the user
             // has to say which, in the editor.
-            return nil
+            return []
         }
     }
 }

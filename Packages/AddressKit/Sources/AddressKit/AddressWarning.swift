@@ -3,7 +3,8 @@ import Foundation
 
 /// Something on the list that doesn't fit the network. Each names the device and address concerned.
 public enum AddressWarning: Hashable, Sendable, Identifiable {
-    /// A listed device's address is inside the DHCP range, so the router may hand it to something else.
+    /// A listed device's address is inside the DHCP range, so the router may hand it to something
+    /// else. Not raised for a device marked as reserved in the router.
     case inDHCPRange(Device, IPv4Address)
     /// The device's listed address answered with a different MAC: something else is using it.
     case wrongMAC(Device, IPv4Address, answered: MACAddress)
@@ -58,7 +59,7 @@ extension AddressMap {
         var warnings: [AddressWarning] = []
         for device in plan.sortedDevices {
             guard let address = device.address else { continue }
-            if plan.dhcpRange.contains(address) {
+            if plan.dhcpRange.contains(address), !device.reservedInRouter {
                 warnings.append(.inDHCPRange(device, address))
             }
             guard scan != nil, let mac = device.mac else { continue }

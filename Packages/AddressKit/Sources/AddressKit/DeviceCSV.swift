@@ -16,17 +16,19 @@ public struct CSVImportError: Error, Hashable, Sendable, LocalizedError {
     }
 }
 
-/// The device list as CSV: a header row of `name,address,mac,notes`, then one device per row.
+/// The device list as CSV: a header row of `name,address,mac,notes,reserved`, then one device per
+/// row. `reserved` is "yes" for a device reserved in the router, and empty otherwise.
 /// Fields are quoted as RFC 4180 says, so names and notes may hold commas, quotes and line breaks.
 public enum DeviceCSV {
-    public static let columns = ["name", "address", "mac", "notes"]
+    public static let columns = ["name", "address", "mac", "notes", "reserved"]
 
     // MARK: Writing
 
     public static func export(_ plan: NetworkPlan) -> String {
         var lines = [columns.joined(separator: ",")]
         for device in plan.sortedDevices {
-            lines.append([device.name, device.address?.description ?? "", device.mac?.description ?? "", device.notes]
+            lines.append([device.name, device.address?.description ?? "", device.mac?.description ?? "", device.notes,
+                          device.reservedInRouter ? "yes" : ""]
                 .map(quoted).joined(separator: ","))
         }
         return lines.joined(separator: "\r\n") + "\r\n"
@@ -54,6 +56,8 @@ public enum DeviceCSV {
         public let address: IPv4Address?
         public let mac: MACAddress?
         public let notes: String
+        /// Nil when the file has no `reserved` column, so importing leaves the mark as it was.
+        public let reserved: Bool?
     }
 
     /// What a file holds: its devices, and any columns it had that aren't used.
@@ -115,7 +119,16 @@ public enum DeviceCSV {
             guard address != nil || mac != nil else {
                 throw CSVImportError(row: record.row, "\(name) has neither an address nor a MAC address.")
             }
-            rows.append(Row(row: record.row, name: name, address: address, mac: mac, notes: field("notes")))
+            var reserved: Bool?
+            if index["reserved"] != nil {
+                switch field("reserved").lowercased() {
+                case "", "no", "n", "false", "0": reserved = false
+                case "yes", "y", "true", "1": reserved = true
+                default:
+                    throw CSVImportError(row: record.row, "“\(field("reserved"))” in the reserved column should be yes, no or empty.")
+                }
+            }
+            rows.append(Row(row: record.row, name: name, address: address, mac: mac, notes: field("notes"), reserved: reserved))
         }
         return Contents(rows: rows, ignoredColumns: ignored)
     }
