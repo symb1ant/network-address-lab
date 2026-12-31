@@ -182,12 +182,55 @@ struct ScanningTests {
 }
 
 @MainActor
+struct ImportExportTests {
+    @Test func exportDeleteImportBringsTheDeviceBack() throws {
+        let url = try temporaryFileURL()
+        let model = try modelWithRouter(at: url, scan: fakeScan())
+        try model.add(Device(name: "Printer", address: documentationSubnet.host(2), mac: mac(2), notes: "Upstairs"))
+        let file = url.deletingLastPathComponent().appending(path: DeviceFile.defaultName)
+        try Data(DeviceCSV.export(model.plan!).utf8).write(to: file)
+
+        let printer = try #require(model.plan?.device(at: documentationSubnet.host(2)))
+        try model.removeDevice(id: printer.id)
+        let preview = try ImportPreview(csv: DeviceFile.text(at: file), into: model.plan!)
+        #expect(preview.added.map(\.device.name) == ["Printer"])
+        try model.applyImport(preview)
+
+        let reloaded = AppModel(fileURL: url)
+        #expect(reloaded.plan?.device(at: documentationSubnet.host(2))?.notes == "Upstairs")
+        #expect(reloaded.plan?.devices.count == 2)
+    }
+
+    @Test func anImportIsRefusedIfTheListChangedSinceThePreview() throws {
+        let model = try modelWithRouter(at: try temporaryFileURL(), scan: fakeScan())
+        let preview = try ImportPreview(csv: "name,address\nTablet,20\n", into: model.plan!)
+        try model.add(Device(name: "Camera", address: documentationSubnet.host(7)))
+        #expect(throws: CSVImportError.self) { try model.applyImport(preview) }
+        #expect(model.plan?.devices.count == 2)
+    }
+
+    @Test func readsFilesSavedAsWindowsLatin1() throws {
+        let file = try temporaryFileURL().deletingLastPathComponent().appending(path: "old.csv")
+        try Data("name,address\nCaf\u{E9} speaker,9\n".data(using: .windowsCP1252)!).write(to: file)
+        let rows = try DeviceCSV.read(DeviceFile.text(at: file), subnet: documentationSubnet).rows
+        #expect(rows.first?.name == "Caf\u{E9} speaker")
+    }
+}
+
+@MainActor
 struct ViewSmokeTests {
     private func render(_ view: some View) {
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(x: 0, y: 0, width: 980, height: 640)
         host.layoutSubtreeIfNeeded()
         #expect(host.fittingSize.width > 0)
+    }
+
+    @Test func importPreviewRenders() throws {
+        let model = try modelWithRouter(at: try temporaryFileURL(), scan: fakeScan())
+        let csv = "name,address,mac,room\nMain router,1,00:00:5e:00:53:01,Hall\nTablet,20,,\n"
+        let preview = try ImportPreview(csv: csv, into: model.plan!)
+        render(ImportPreviewView(preview: preview, fileName: "devices.csv", onImport: {}, onCancel: {}))
     }
 
     @Test func setupScreenRenders() throws {

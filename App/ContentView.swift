@@ -26,6 +26,9 @@ struct ContentView: View {
     @State private var chosenUnknown: Sighting?
     @State private var linking: Sighting?
     @State private var errorMessage: String?
+    @State private var exporting: DeviceCSVDocument?
+    @State private var importing = false
+    @State private var importPreview: (preview: ImportPreview, fileName: String)?
 
     var body: some View {
         Group {
@@ -38,6 +41,39 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 520)
+        .onChange(of: model.fileRequest) { _, request in
+            guard let request, let plan = model.plan else { return }
+            model.fileRequest = nil
+            switch request {
+            case .exportDevices: exporting = DeviceCSVDocument(text: DeviceCSV.export(plan))
+            case .importDevices: importing = true
+            }
+        }
+        .fileExporter(
+            isPresented: Binding(get: { exporting != nil }, set: { if !$0 { exporting = nil } }),
+            document: exporting,
+            contentType: .commaSeparatedText,
+            defaultFilename: DeviceFile.defaultName
+        ) { result in
+            if case .failure(let error) = result { errorMessage = error.localizedDescription }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
+            readImport(result)
+        }
+        .sheet(isPresented: Binding(get: { importPreview != nil }, set: { if !$0 { importPreview = nil } })) {
+            if let importPreview {
+                ImportPreviewView(preview: importPreview.preview, fileName: importPreview.fileName) {
+                    do {
+                        try model.applyImport(importPreview.preview)
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                    self.importPreview = nil
+                } onCancel: {
+                    self.importPreview = nil
+                }
+            }
+        }
         .sheet(item: $editor) { request in
             if let plan = model.plan {
                 DeviceEditorView(model: model, plan: plan, request: request) { saved in
@@ -156,10 +192,27 @@ struct ContentView: View {
                         .keyboardShortcut("r")
                         .disabled(model.isScanning)
                         .help("Find what is answering on \(plan.subnet.description) (⌘R)")
+                    Menu("Import or Export", systemImage: "arrow.up.arrow.down.square") {
+                        Button("Import Devices…") { model.fileRequest = .importDevices }
+                        Button("Export Devices…") { model.fileRequest = .exportDevices }
+                    }
+                    .help("Import devices from a CSV file, or export your list as one")
                     Button("Network Settings", systemImage: "network") { editingNetwork = true }
                         .help("Change the network or its DHCP range")
                 }
             }
+        }
+    }
+
+    /// Reads a chosen file and shows what importing it would change. A bad row is reported by number.
+    private func readImport(_ result: Result<URL, any Error>) {
+        guard let plan = model.plan else { return }
+        do {
+            let url = try result.get()
+            let preview = try ImportPreview(csv: DeviceFile.text(at: url), into: plan)
+            importPreview = (preview, url.lastPathComponent)
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 

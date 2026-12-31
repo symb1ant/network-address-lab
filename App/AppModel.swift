@@ -4,6 +4,10 @@ import AddressScan
 import Foundation
 import Observation
 
+enum FileRequest {
+    case importDevices, exportDevices
+}
+
 /// Where a scan is up to.
 enum ScanState: Equatable {
     case idle
@@ -26,6 +30,8 @@ final class AppModel {
     private(set) var scanState: ScanState = .idle
     /// Something the user should be told about loading, such as an unreadable file that was set aside.
     var notice: String?
+    /// Set by the File menu; the window shows the matching file dialog and clears it.
+    var fileRequest: FileRequest?
     let fileURL: URL
     var scanFileURL: URL { fileURL.deletingLastPathComponent().appending(path: "last-scan.json") }
 
@@ -131,6 +137,15 @@ final class AppModel {
         guard var device = plan?.devices.first(where: { $0.id == deviceID }) else { throw PlanError.unknownDevice }
         device.mac = mac
         try update(device)
+    }
+
+    /// Replaces the list with the one an import preview worked out. Refused if the list has changed
+    /// since the preview, which would make the preview wrong.
+    func applyImport(_ preview: ImportPreview) throws {
+        guard plan == preview.base else {
+            throw CSVImportError(row: nil, "The list changed after the file was read. Import the file again to see what it would change now.")
+        }
+        try commit(preview.result)
     }
 
     // MARK: Scanning

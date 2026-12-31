@@ -11,5 +11,15 @@ struct NetworkAddressLabApp: App {
             ContentView(model: model)
         }
         .defaultSize(width: 980, height: 640)
+        .commands {
+            CommandGroup(replacing: .importExport) {
+                Button("Import Devices…") { model.fileRequest = .importDevices }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
+                    .disabled(model.plan == nil)
+                Button("Export Devices…") { model.fileRequest = .exportDevices }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(model.plan == nil)
+            }
+        }
     }
 }
